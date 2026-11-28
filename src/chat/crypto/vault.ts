@@ -1,8 +1,8 @@
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { concat, importAesKey, open, seal, utf8, utf8Decode } from "../../cipher/crypto/aead";
-import { CipherError } from "../../cipher/crypto/encoding";
-import { randomBytes } from "../../cipher/crypto/secrets";
+import { concat, importAesKey, open, seal, utf8, utf8Decode } from "../../lib/crypto/aead";
+import { CipherError } from "../../lib/crypto/encoding";
+import { randomBytes } from "../../lib/crypto/secrets";
 import { fromB64, toB64 } from "./b64";
 
 const NONCE_LEN = 12;

@@ -1,6 +1,6 @@
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { utf8 } from "../../cipher/crypto/aead";
+import { utf8 } from "../../lib/crypto/aead";
 import { fromB64 } from "./b64";
 import { normalizePassword } from "../validation";
 

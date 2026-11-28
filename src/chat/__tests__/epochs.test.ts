@@ -3,7 +3,7 @@ import { toEpochs } from "../crypto/keys";
 import { KX_EPOCHS, unwrapKey, wrapKey } from "../crypto/kx";
 import { decryptMessage, encryptMessage, epochOfCiphertext } from "../crypto/message";
 import { generateIdentity } from "../crypto/keys";
-import { randomBytes } from "../../cipher/crypto/secrets";
+import { randomBytes } from "../../lib/crypto/secrets";
 import { stripControls } from "../text";
 
 const binding = { conv: "c", senderId: "s", clientMsgId: "m", gen: 0 };

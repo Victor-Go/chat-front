@@ -1,5 +1,5 @@
-import { decryptWithPrivateKey, encryptForPublicKey } from "../../cipher/crypto/kem";
-import type { Epochs } from "../../cipher/crypto/epochs";
+import { decryptWithPrivateKey, encryptForPublicKey } from "../../lib/crypto/kem";
+import type { Epochs } from "../../lib/crypto/epochs";
 import { fromB64, toB64 } from "./b64";
 
 /**
