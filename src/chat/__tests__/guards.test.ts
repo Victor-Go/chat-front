@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, dirname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FORBIDDEN, findForbidden } from "../../cipher/__tests__/forbidden";
+import { FORBIDDEN, findForbidden } from "../../lib/__tests__/forbidden";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const chatDir = resolve(here, "..");
@@ -58,7 +58,7 @@ describe("static source guard for src/chat", () => {
     }
   });
 
-  it("imports only from itself and the cipher crypto and isolation helpers", () => {
+  it("imports only from itself and the shared crypto and isolation helpers", () => {
     const importRe = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
     const offenders: string[] = [];
     for (const f of files.filter((x) => /\.tsx?$/.test(x))) {
@@ -68,8 +68,8 @@ describe("static source guard for src/chat", () => {
         if (!spec.startsWith(".")) continue;
         const rel = relative(srcDir, resolve(dirname(f), spec.replace(/\?.*$/, "")));
         const inChat = rel === "chat" || rel.startsWith("chat" + sep);
-        const okCipher = rel === join("cipher", "isolation") || rel.startsWith(join("cipher", "crypto") + sep);
-        if (!inChat && !okCipher) offenders.push(`${relative(srcDir, f)} -> ${spec}`);
+        const okLib = rel === join("lib", "isolation") || rel.startsWith(join("lib", "crypto") + sep);
+        if (!inChat && !okLib) offenders.push(`${relative(srcDir, f)} -> ${spec}`);
       }
     }
     expect(offenders).toEqual([]);

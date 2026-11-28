@@ -1,5 +1,5 @@
-import type { Epochs } from "../cipher/crypto/epochs";
-import { randomBytes } from "../cipher/crypto/secrets";
+import type { Epochs } from "../lib/crypto/epochs";
+import { randomBytes } from "../lib/crypto/secrets";
 import { fromB64, toB64 } from "./crypto/b64";
 import { openFavoriteBytes, openFavoriteText, sealFavoriteBytes, sealFavoriteText } from "./crypto/favorite";
 import { generateIdentity, publicKeyOf, toEpochs } from "./crypto/keys";

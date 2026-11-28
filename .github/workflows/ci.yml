@@ -1,0 +1,57 @@
+name: CI and publish
+
+# Every push to main is checked here, then each of the three sites that carry /chat is asked to build it again:
+#   - GitHub Pages (Victor-Go/Victor-Go.github.io): its "Deploy to GitHub Pages" workflow, started with a token
+#     (secret PAGES_DISPATCH_TOKEN: a fine-grained token with "Actions: read and write" on that repository only);
+#   - the two Vercel sites: their Deploy Hooks (secrets VERCEL_HOOK_CUBIC and VERCEL_HOOK_WATERWOOD, the hook URLs).
+# A site whose secret is not set is skipped with a notice; it then picks the chat up at its own next deploy.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:run
+      - run: npm run build
+      - name: The build is one folder (dist/chat)
+        run: test "$(ls dist)" = "chat" && test -f dist/chat/index.html && test -f dist/chat/endpoints.json
+
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: GitHub Pages
+        env:
+          TOKEN: ${{ secrets.PAGES_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::notice::PAGES_DISPATCH_TOKEN is not set; GitHub Pages picks the chat up at its next deploy"; exit 0; fi
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/Victor-Go/Victor-Go.github.io/actions/workflows/deploy.yml/dispatches \
+            -d '{"ref":"main"}'
+      - name: Vercel sites
+        env:
+          CUBIC: ${{ secrets.VERCEL_HOOK_CUBIC }}
+          WATERWOOD: ${{ secrets.VERCEL_HOOK_WATERWOOD }}
+        run: |
+          for name in CUBIC WATERWOOD; do
+            url="${!name}"
+            if [ -z "$url" ]; then echo "::notice::VERCEL_HOOK_$name is not set; that site picks the chat up at its next deploy"; continue; fi
+            curl -fsS -X POST "$url" > /dev/null && echo "$name: deploy started"
+          done

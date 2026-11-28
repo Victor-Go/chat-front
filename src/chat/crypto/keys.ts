@@ -1,6 +1,6 @@
-import { PUBLIC_KEY_LEN, SEED_LEN, xwing } from "../../cipher/crypto/kem";
-import type { Epochs } from "../../cipher/crypto/epochs";
-import { randomBytes } from "../../cipher/crypto/secrets";
+import { PUBLIC_KEY_LEN, SEED_LEN, xwing } from "../../lib/crypto/kem";
+import type { Epochs } from "../../lib/crypto/epochs";
+import { randomBytes } from "../../lib/crypto/secrets";
 import { toB64 } from "./b64";
 
 export interface Identity {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { isEmbeddedOrOpened } from "../../cipher/isolation";
-import { estimateBits } from "../../cipher/crypto/strength";
+import { isEmbeddedOrOpened } from "../../lib/isolation";
+import { estimateBits } from "../../lib/crypto/strength";
 import { Cancelled, cancelWorkNow as cancelWork, login, register, type Progress } from "../client";
 import { errorOf } from "../i18nApp";
 import { ApiError } from "../net/api";
