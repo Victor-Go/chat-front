@@ -5,7 +5,8 @@ import { setLang } from "../lang";
 import { initialState, useChat } from "../store";
 
 const sendImage = vi.hoisted(() => vi.fn(async (_conv: string, _file: Blob) => {}));
-vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), sendImage }));
+vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), sendImage, sendText }));
+const sendText = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 const startRecording = vi.hoisted(() => vi.fn(async () => ({ cancel() {}, finish: async () => null })));
 vi.mock("../voice", async (orig) => ({ ...(await orig<typeof import("../voice")>()), voiceSupported: () => true, startRecording }));
 
@@ -222,6 +223,30 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
     expect(sendImage).not.toHaveBeenCalled();
     fireEvent.click(send); // what Enter does on a focused button
     await waitFor(() => expect(sendImage).toHaveBeenCalledWith(CONV, file));
+  });
+
+  it("sends the picture on Alt+S, wherever the focus is in the dialog", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    render(<Conversation />);
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    fireEvent.paste(screen.getByPlaceholderText("输入消息"), { clipboardData: { files: [file] } });
+    const cancel = within(screen.getByRole("dialog")).getByRole("button", { name: "取消" });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: "s", code: "KeyS", altKey: true });
+    await waitFor(() => expect(sendImage).toHaveBeenCalledWith(CONV, file));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sendImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the typed text on Alt+S, but not on a plain S or with AltGr", () => {
+    render(<Conversation />);
+    const box = screen.getByPlaceholderText("输入消息");
+    fireEvent.change(box, { target: { value: "好" } });
+    fireEvent.keyDown(box, { key: "s", code: "KeyS" });
+    fireEvent.keyDown(box, { key: "s", code: "KeyS", altKey: true, ctrlKey: true });
+    expect(sendText).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "s", code: "KeyS", altKey: true });
+    expect(sendText).toHaveBeenCalledTimes(1);
   });
 
   it("offers only emoji when the administrator has switched voice off (pictures and recordings share that switch)", () => {

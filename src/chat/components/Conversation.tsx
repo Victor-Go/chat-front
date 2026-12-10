@@ -6,6 +6,7 @@ import { ImageError, isPicture } from "../image";
 import { voiceSupported } from "../voice";
 import { errorOf } from "../i18nApp";
 import { deliveryOf } from "../delivery";
+import { isAltS } from "../keys";
 import { dayKey, formatClock, formatDay, isExpired } from "../format";
 import { applyMention, mentionQuery, splitMentions, suggest } from "../mentions";
 import { contactLabel, nameText, useChat, type Msg } from "../store";
@@ -468,6 +469,19 @@ export function Conversation() {
     }
   });
 
+  // Alt+S sends the picture from anywhere in its dialog (Enter presses whichever button has the focus).
+  const confirmRef = useRef(() => {});
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isAltS(e)) return;
+      e.preventDefault();
+      confirmRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pending]);
+
   if (!activeConv || (!contact && !group && !isOfficial) || !me) {
     return (
       <div className="ch-empty">
@@ -612,6 +626,7 @@ export function Conversation() {
     setPending(null);
     void onPickImage(file ?? undefined);
   };
+  confirmRef.current = confirmImage;
 
   const submit = () => {
     if (!draft.trim() || length > maxChars || !canSend) return;
@@ -929,7 +944,7 @@ export function Conversation() {
                 return;
               }
             }
-            if (e.key === "Enter" && !e.shiftKey) {
+            if ((e.key === "Enter" && !e.shiftKey) || isAltS(e)) {
               e.preventDefault();
               submit();
             }
