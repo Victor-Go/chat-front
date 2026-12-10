@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RELAY_AFTER_MS, RELAY_RETRY_MS, createCallFlow, type CallDeps } from "../callFlow";
 import type { IceServer, Peer, PeerEvents } from "../net/call";
-import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
+import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, MAX_BACKLOG, relayAudio, toBase64, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
 import type { Frame } from "../net/socket";
 import type { CallView } from "../store";
 
@@ -194,5 +194,27 @@ describe("the codec", () => {
     expect(decodeAdpcm(fromBase64(sent[0])).length).toBe(CHUNK_SAMPLES);
     for (let i = 0; i < HEARTBEAT_CHUNKS * 2; i++) chunker.push(quiet);
     expect(sent.length).toBe(1 + HANGOVER_CHUNKS + 2); // the hangover, then one every heartbeat
+  });
+});
+
+describe("playback", () => {
+  it("never lays one piece over another, and drops what a burst brings in beyond the backlog", () => {
+    const starts: number[] = [];
+    class Ctx {
+      state = "running";
+      currentTime = 10;
+      createMediaStreamDestination = () => ({ stream: { getTracks: () => [] } });
+      createBuffer = (_c: number, length: number, rate: number) => ({ duration: length / rate, getChannelData: () => new Float32Array(length) });
+      createBufferSource = () => ({ buffer: null, connect() {}, start: (at: number) => starts.push(at) });
+    }
+    vi.stubGlobal("AudioContext", Ctx);
+    const player = relayAudio.player();
+    const piece = toBase64(encodeAdpcm(new Int16Array(CHUNK_SAMPLES), { pred: 0, index: 0 }));
+    for (let i = 0; i < 20; i++) player.push(piece);
+    const length = CHUNK_SAMPLES / 16000;
+    for (let i = 1; i < starts.length; i++) expect(starts[i]).toBeCloseTo(starts[i - 1] + length);
+    expect(starts.at(-1)! - 10).toBeLessThanOrEqual(MAX_BACKLOG);
+    expect(starts.length).toBeLessThan(20);
+    vi.unstubAllGlobals();
   });
 });

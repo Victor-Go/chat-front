@@ -17,9 +17,9 @@ export const HANGOVER_CHUNKS = 4;
 export const HEARTBEAT_CHUNKS = 15;
 /** What a piece waits before it leaves: its own length and the capture buffer (ms). Part of the delay of a relayed voice. */
 export const CAPTURE_DELAY_MS = (CHUNK_SAMPLES / RELAY_RATE) * 1000 + 85;
-/** How long playback is held back to even out the network, and how far it may fall behind before it jumps forward (seconds). */
+/** How long playback is held back to even out the network, and how much may wait to be played before further pieces are dropped (seconds). */
 export const PLAY_DELAY = 0.15;
-export const MAX_BACKLOG = 1;
+export const MAX_BACKLOG = 0.6;
 
 const STEPS = [
   7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337,
@@ -214,8 +214,10 @@ export const relayAudio: RelayAudio = {
         const node = ctx.createBufferSource();
         node.buffer = buffer;
         node.connect(out);
-        // After a pause, or when too much has piled up, start again a little ahead of now.
-        if (next < ctx.currentTime || next > ctx.currentTime + MAX_BACKLOG) next = ctx.currentTime + PLAY_DELAY;
+        // After a pause, start again a little ahead of now. When too much has piled up (a burst after a stall), this piece is dropped: what is
+        // already scheduled cannot be taken back, and starting earlier than it ends would play two voices on top of each other.
+        if (next < ctx.currentTime) next = ctx.currentTime + PLAY_DELAY;
+        else if (next > ctx.currentTime + MAX_BACKLOG) return;
         waited = next - ctx.currentTime;
         node.start(next);
         next += buffer.duration;
