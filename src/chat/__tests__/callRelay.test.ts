@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RELAY_AFTER_MS, RELAY_RETRY_MS, RELAY_STALE_MS, createCallFlow, type CallDeps } from "../callFlow";
+import { CAPTURE_STALE_MS, RELAY_AFTER_MS, RELAY_RETRY_MS, RELAY_STALE_MS, createCallFlow, type CallDeps } from "../callFlow";
 import type { IceServer, Peer, PeerEvents } from "../net/call";
 import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, HARD_BACKLOG, MAX_BACKLOG, relayAudio, toBase64, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
 import type { Frame } from "../net/socket";
@@ -28,7 +28,7 @@ function setup(offered = true) {
   const views: (CallView | null)[] = [];
   const peers: FakePeer[] = [];
   const played: string[] = [];
-  const mic = { stopped: false, chunk: (_: string) => {}, playerClosed: false };
+  const mic = { captures: 0, stopped: false, chunk: (_: string) => {}, playerClosed: false };
   const clock = { now: 1000 };
   let losses = 0;
   const deps: CallDeps = {
@@ -59,6 +59,7 @@ function setup(offered = true) {
       prime: () => {},
       capture: (_m, onChunk) => {
         mic.chunk = onChunk;
+        mic.captures++;
         return { force: () => {}, stop: () => (mic.stopped = true) };
       },
       player: () => ({ stream: null, push: (d) => played.push(d), close: () => (mic.playerClosed = true) }),
@@ -144,6 +145,26 @@ describe("falling back to the server", () => {
     t.mic.chunk("MINE");
     expect(t.sent.at(-1)?.k).toEqual(["NEW"]);
     expect(t.played).toEqual(["ONE", "TWO"]);
+  });
+
+  it("starts its own capture again when it gives nothing, and asks the other side to when nothing arrives", async () => {
+    const t = await answered();
+    t.flow.onFrame(t.frame("relay", { k: "TICKET" }));
+    expect(t.mic.captures).toBe(1);
+    t.mic.chunk("ONE");
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 1, d: "THEIRS" });
+    await t.wait(CAPTURE_STALE_MS + 1000);
+    expect(t.mic.captures).toBe(2);
+    expect(t.sent.filter((f) => f.op === "relay").at(-1)?.data).toBe("again");
+  });
+
+  it("does the same when the other side says it hears nothing", async () => {
+    const t = await answered();
+    t.flow.onFrame(t.frame("relay", { k: "TICKET" }));
+    await t.wait(5000);
+    t.flow.onFrame(t.frame("relay", { k: "TICKET", data: "again" }));
+    expect(t.mic.captures).toBe(2);
+    expect(t.lost()).toBeGreaterThan(0);
   });
 
   it("takes over a path that is lost in the middle of a call", async () => {
@@ -243,6 +264,85 @@ describe("playback", () => {
     for (let i = 0; i < 20; i++) player.push(loud);
     expect(starts.length).toBeGreaterThan(kept);
     expect(starts.at(-1)! - 10).toBeLessThanOrEqual(HARD_BACKLOG + 0.001);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("relaying in a group", () => {
+  const from = (who: string, op: string, extra: Record<string, unknown> = {}): Frame => ({ t: "call", id: "call1", from: who, op, ...extra });
+
+  async function twoRelayed() {
+    const t = await answered();
+    t.flow.onFrame(t.frame("relay", { k: "TO-BOB" }));
+    await t.flow.add("carol");
+    t.flow.onFrame(from("carol", "answer", { data: "ANS" }));
+    t.flow.onFrame(from("carol", "relay", { k: "TO-CAROL" }));
+    return t;
+  }
+
+  it("sends one frame with a ticket for each person, and hears each separately", async () => {
+    const t = await twoRelayed();
+    t.mic.chunk("MINE");
+    expect(t.sent.at(-1)).toMatchObject({ t: "a", k: ["TO-BOB", "TO-CAROL"], d: "MINE" });
+    t.flow.onAudio({ t: "a", from: "carol", c: "call1", s: 1, d: "CAROL" });
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 1, d: "BOB" });
+    expect(t.played).toEqual(["CAROL", "BOB"]);
+    expect(t.views.at(-1)?.members.map((m) => m.state)).toEqual(["connected", "connected"]);
+  });
+
+  it("stops sending to, and hearing, a person the host removed", async () => {
+    const t = await twoRelayed();
+    t.flow.remove("bob");
+    t.mic.chunk("MINE");
+    expect(t.sent.at(-1)?.k).toEqual(["TO-CAROL"]);
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 9, d: "GONE" });
+    t.flow.onFrame(t.frame("relay", { k: "AGAIN" }));
+    expect(t.played).toEqual([]);
+    t.mic.chunk("MINE");
+    expect(t.sent.at(-1)?.k).toEqual(["TO-CAROL"]);
+  });
+});
+
+describe("a broken relay on screen", () => {
+  it("does not go on showing the delay it measured before", async () => {
+    const t = await answered();
+    t.flow.onFrame(t.frame("relay", { k: "TICKET" }));
+    await t.wait(1000);
+    const probe = t.sent.find((f) => f.t === "a" && String(f.d).startsWith("?"))!;
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 1, d: "SOUND" });
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 0, d: `!${String(probe.d).slice(1)}` });
+    await t.wait(2000);
+    expect(t.views.at(-1)?.members[0].net?.delayMs).toBeDefined();
+    await t.wait(RELAY_STALE_MS + 2000);
+    expect(t.views.at(-1)?.members[0].net).toMatchObject({ flowing: false });
+    expect(t.views.at(-1)?.members[0].net?.delayMs).toBeUndefined();
+  });
+});
+
+describe("sound that the phone stopped", () => {
+  it("is asked for again", async () => {
+    const resumed = vi.fn(async () => {});
+    let ctx: { state: string } | undefined;
+    class Ctx {
+      state = "running";
+      resume = resumed;
+      createScriptProcessor() {}
+      createMediaStreamDestination() {
+        return { stream: { getTracks: () => [] } };
+      }
+      constructor() {
+        ctx = this;
+      }
+    }
+    vi.stubGlobal("AudioContext", Ctx);
+    vi.resetModules();
+    const { relayAudio: fresh } = await import("../net/relayAudio");
+    fresh.player();
+    fresh.resume!();
+    expect(resumed).not.toHaveBeenCalled();
+    ctx!.state = "interrupted";
+    fresh.resume!();
+    expect(resumed).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 });
