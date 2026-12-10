@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RELAY_AFTER_MS, RELAY_RETRY_MS, createCallFlow, type CallDeps } from "../callFlow";
+import { RELAY_AFTER_MS, RELAY_RETRY_MS, RELAY_STALE_MS, createCallFlow, type CallDeps } from "../callFlow";
 import type { IceServer, Peer, PeerEvents } from "../net/call";
-import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, MAX_BACKLOG, relayAudio, toBase64, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
+import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, HARD_BACKLOG, MAX_BACKLOG, relayAudio, toBase64, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
 import type { Frame } from "../net/socket";
 import type { CallView } from "../store";
 
@@ -30,7 +30,9 @@ function setup(offered = true) {
   const played: string[] = [];
   const mic = { stopped: false, chunk: (_: string) => {}, playerClosed: false };
   const clock = { now: 1000 };
+  let losses = 0;
   const deps: CallDeps = {
+    pathLost: () => losses++,
     send: (f) => (sent.push(f), true),
     iceServers: async (): Promise<IceServer[]> => [],
     microphone: async () => ({ getTracks: () => [], getAudioTracks: () => [] }) as unknown as MediaStream,
@@ -70,7 +72,7 @@ function setup(offered = true) {
   };
   const frame = (op: string, extra: Record<string, unknown> = {}): Frame => ({ t: "call", id: "call1", from: "bob", op, ...extra });
   const relays = () => sent.filter((f) => f.op === "relay").length;
-  return { flow, sent, views, peers, played, mic, state, wait, frame, relays };
+  return { flow, lost: () => losses, sent, views, peers, played, mic, state, wait, frame, relays };
 }
 
 async function answered(offered = true) {
@@ -122,6 +124,26 @@ describe("falling back to the server", () => {
     await t.wait(RELAY_AFTER_MS);
     await t.wait(RELAY_RETRY_MS);
     expect(t.relays()).toBe(2);
+  });
+
+  it("asks again, and looks at its socket, when the voice stops arriving in the middle of a call", async () => {
+    const t = await answered();
+    t.flow.onFrame(t.frame("relay", { k: "TICKET" }));
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 1, d: "ONE" });
+    const before = t.relays();
+    await t.wait(RELAY_STALE_MS - 1000);
+    expect(t.relays()).toBe(before);
+    await t.wait(2000);
+    expect(t.relays()).toBe(before + 1);
+    expect(t.lost()).toBeGreaterThan(0);
+    // not for ever at the same pace: each time twice as long, so that a person who has gone does not use up the month's tickets
+    await t.wait(RELAY_RETRY_MS * 12);
+    expect(t.relays() - before).toBeLessThanOrEqual(5);
+    t.flow.onFrame(t.frame("relay", { k: "NEW" }));
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 2, d: "TWO" });
+    t.mic.chunk("MINE");
+    expect(t.sent.at(-1)?.k).toEqual(["NEW"]);
+    expect(t.played).toEqual(["ONE", "TWO"]);
   });
 
   it("takes over a path that is lost in the middle of a call", async () => {
@@ -215,6 +237,12 @@ describe("playback", () => {
     for (let i = 1; i < starts.length; i++) expect(starts[i]).toBeCloseTo(starts[i - 1] + length);
     expect(starts.at(-1)! - 10).toBeLessThanOrEqual(MAX_BACKLOG);
     expect(starts.length).toBeLessThan(20);
+    // speech is not thrown away for a short pile-up: it waits its turn, up to the hard limit
+    const kept = starts.length;
+    const loud = toBase64(encodeAdpcm(Int16Array.from({ length: CHUNK_SAMPLES }, (_, i) => 8000 * Math.sin(i / 5)), { pred: 0, index: 0 }));
+    for (let i = 0; i < 20; i++) player.push(loud);
+    expect(starts.length).toBeGreaterThan(kept);
+    expect(starts.at(-1)! - 10).toBeLessThanOrEqual(HARD_BACKLOG + 0.001);
     vi.unstubAllGlobals();
   });
 });
