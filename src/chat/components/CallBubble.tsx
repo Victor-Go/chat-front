@@ -1,4 +1,5 @@
 import { Phone, PhoneMissed, PhoneOff } from "lucide-react";
+import type { AppMessages } from "../i18nApp";
 import type { Msg } from "../store";
 import { useLang } from "../useChat";
 
@@ -12,29 +13,26 @@ export function talkTime(sec: number): string {
 }
 
 /**
- * The record of a voice call in the chat. The caller's client wrote it, so the same record reads differently on the two sides: a call nobody took up is
+ * The record of a voice call in words. The caller's client wrote it, so the same record reads differently on the two sides: a call nobody took up is
  * a missed call for the person who was rung, and "no answer" or "cancelled" for the one who rang. Whether the other person was online never shows.
  */
+export function callText(a: AppMessages, call: { outcome: string; sec: number }, mine: boolean): string {
+  const { outcome, sec } = call;
+  if (outcome === "answered") return a.callRecord.answered(talkTime(sec));
+  if (outcome === "failed") return a.callRecord.failed;
+  if (outcome === "declined") return mine ? a.callRecord.declinedByThem : a.callRecord.declinedByMe;
+  if (!mine && (outcome === "noanswer" || outcome === "cancelled")) return a.callRecord.missed;
+  return outcome === "cancelled" ? a.callRecord.cancelled : a.callRecord.noAnswer;
+}
+
+/** The record of a voice call in the chat. */
 export function CallBubble({ m }: { m: Msg }) {
   const { a } = useLang();
   if (m.payload?.k !== "call") return null;
-  const { outcome, sec } = m.payload.call;
+  const { outcome } = m.payload.call;
   const mine = m.mine;
   const missed = !mine && (outcome === "noanswer" || outcome === "cancelled");
-  const text =
-    outcome === "answered"
-      ? a.callRecord.answered(talkTime(sec))
-      : outcome === "failed"
-        ? a.callRecord.failed
-        : outcome === "declined"
-          ? mine
-            ? a.callRecord.declinedByThem
-            : a.callRecord.declinedByMe
-          : missed
-          ? a.callRecord.missed
-          : outcome === "cancelled"
-            ? a.callRecord.cancelled
-            : a.callRecord.noAnswer;
+  const text = callText(a, m.payload.call, mine);
   const Icon = outcome === "answered" ? Phone : missed ? PhoneMissed : PhoneOff;
   return (
     <div className={"ch-callrec" + (missed ? " ch-bad" : "")}>

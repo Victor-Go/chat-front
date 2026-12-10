@@ -18,6 +18,7 @@ import { splitLinks } from "../links";
 import { quoteInto, splitBlocks, splitBold } from "../richText";
 import { DELETE_MAX, canDelete, moderatesGroup } from "../selection";
 import { Avatar, Marquee, Modal, TitleBadge } from "./ui";
+import { MessagePopup } from "./MessagePopup";
 import { OfficialMessage } from "./OfficialMessage";
 import { ImageBubble } from "./ImageBubble";
 import { ImageViewer, useImageViewer } from "./ImageViewer";
@@ -622,6 +623,7 @@ export function Conversation() {
 
   return (
     <section className="ch-conv" aria-label={title} {...dropHandlers}>
+      <MessagePopup />
       {dragging && (
         <div className="ch-dropzone" aria-hidden="true">
           {a.imageDropHere}
