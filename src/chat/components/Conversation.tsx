@@ -1035,7 +1035,7 @@ export function Conversation() {
       {pending && (
         <Modal title={a.imageConfirmTitle} onClose={() => setPending(null)} closeLabel={a.close}>
           {pendingUrl && <img className="ch-image-confirm" src={pendingUrl} alt="" />}
-          <button type="button" className="ch-primary" onClick={confirmImage}>
+          <button type="button" className="ch-primary" data-autofocus onClick={confirmImage}>
             {a.imageConfirmSend}
           </button>
           <button type="button" className="ch-secondary" onClick={() => setPending(null)}>

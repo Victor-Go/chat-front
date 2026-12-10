@@ -83,7 +83,7 @@ export function Avatar({ userId, size = 40, admin: roleAdmin = false }: { userId
   );
 }
 
-/** A dialog that closes on Escape and returns focus to where it came from. */
+/** A dialog that closes on Escape and returns focus to where it came from. A child marked `data-autofocus` gets the focus when it opens, so Enter presses it. */
 export function Modal({ title, titleExtra, onClose, children, closeLabel }: { title: string; titleExtra?: ReactNode; onClose: () => void; children: ReactNode; closeLabel: string }) {
   const ref = useRef<HTMLDivElement>(null);
   // The latest onClose, so a caller's new function on every render does not re-run the effect (which would steal the focus again and lose where it came from).
@@ -91,7 +91,7 @@ export function Modal({ title, titleExtra, onClose, children, closeLabel }: { ti
   closeRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    (ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current)?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", onKey);
     return () => {
