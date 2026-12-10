@@ -48,6 +48,8 @@ export class ChatSocket {
   private misses = 0;
   private pingTimer: ReturnType<typeof setInterval> | undefined;
   private probeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A retry is scheduled and has not started. */
+  private waiting = false;
   /** Frames received so far (`check` looks whether it moves). */
   private received = 0;
   private rollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,7 +84,16 @@ export class ChatSocket {
    */
   check(): void {
     const ws = this.ws;
-    if (this.stopped || ws?.readyState !== WebSocket.OPEN || this.probeTimer !== undefined) return;
+    if (this.stopped) return;
+    if (this.waiting) {
+      // Between two tries: the network may be back, so try now instead of sitting out the pause.
+      clearTimeout(this.retryTimer);
+      this.waiting = false;
+      this.attempt = 0;
+      void this.connect();
+      return;
+    }
+    if (ws?.readyState !== WebSocket.OPEN || this.probeTimer !== undefined) return;
     const seen = this.received;
     this.send({ t: "ping" });
     this.probeTimer = setTimeout(() => {
@@ -114,12 +125,14 @@ export class ChatSocket {
     clearInterval(this.pingTimer);
     clearTimeout(this.rollTimer);
     clearTimeout(this.retryTimer);
+    this.waiting = false;
     clearTimeout(this.connectTimer);
     clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
   }
 
   private async connect(): Promise<void> {
+    this.waiting = false;
     if (this.stopped) return;
     this.o.onState(this.attempt === 0 ? "connecting" : "reconnecting");
     let ticket: string;
@@ -182,6 +195,7 @@ export class ChatSocket {
   private retry(next = false): void {
     if (this.stopped) return;
     this.o.onState("reconnecting");
+    this.waiting = true;
     if (next) {
       this.retryTimer = setTimeout(() => void this.connect(), SWITCH_DELAY_MS);
       return;

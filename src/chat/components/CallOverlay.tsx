@@ -19,6 +19,9 @@ function Elapsed({ since }: { since: number }) {
   return <>{`${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`}</>;
 }
 
+/** A phone or a tablet: a finger is its pointer. */
+const onPhone = (): boolean => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+
 /** The card keeps this much from the window's edges when it is moved (px), and an arrow key moves it this far. */
 const EDGE = 8;
 const STEP = 24;
@@ -221,6 +224,7 @@ export function CallOverlay() {
       <div className="ch-call-status" role="status" aria-live="assertive">
         {status}
       </div>
+      {call.phase !== "ended" && onPhone() && <div className="ch-call-warn">{a.call.keepAwake}</div>}
       {live &&
         members
           .filter((m) => m.net)

@@ -1547,13 +1547,17 @@ function notifyCall(userId: string): void {
 
 /** Does the server forward audio for pairs with no direct path? (It says so with the ICE servers.) */
 let serverRelays = false;
-/** After a change of network the socket may be dead without knowing it: during a call it is asked, and replaced only if it does not answer. */
+/**
+ * After a change of network, or when the page comes back, the socket may be dead without knowing it, or waiting to try again: it is asked (and
+ * replaced if it does not answer), or tried at once.
+ */
 function refreshSocket(): void {
-  if (callFlow.busy()) s.ws?.check();
+  s.ws?.check();
 }
 if (typeof window !== "undefined") {
   window.addEventListener("online", refreshSocket);
   (navigator as { connection?: EventTarget }).connection?.addEventListener?.("change", refreshSocket);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && refreshSocket());
 }
 
 const callFlow = createCallFlow({

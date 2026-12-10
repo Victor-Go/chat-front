@@ -100,6 +100,33 @@ export function fromBase64(text: string): Uint8Array {
   }
 }
 
+/** What the resampler lets through (Hz): a little under half of RELAY_RATE. */
+const CUTOFF_HZ = 7200;
+/** Input samples the filter looks at on each side, at 48 kHz, and the fractions of a sample it has weights for. */
+const FILTER_HALF = 40;
+const PHASES = 32;
+
+/**
+ * The weights of the low-pass (a sinc under a Hamming window), one row per fraction of an input sample. Taking one sample in three without it
+ * folds all that is above 8 kHz (every "s") back into the voice as lower, wrong tones.
+ */
+function lowPass(inputRate: number): Float32Array[] {
+  const half = Math.ceil((FILTER_HALF * inputRate) / 48_000);
+  const fc = Math.min(CUTOFF_HZ / inputRate, 0.5);
+  return Array.from({ length: PHASES }, (_, p) => {
+    const row = new Float32Array(2 * half + 1);
+    let total = 0;
+    for (let i = 0; i < row.length; i++) {
+      const t = i - half - p / PHASES;
+      const sinc = t === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * t) / (Math.PI * t);
+      row[i] = sinc * (0.54 + 0.46 * Math.cos((Math.PI * t) / (half + 1)));
+      total += row[i];
+    }
+    for (let i = 0; i < row.length; i++) row[i] /= total;
+    return row;
+  });
+}
+
 /**
  * Turns the microphone's samples into the pieces to send: down to 16 kHz, cut, and the silences left out (after a short hangover, and with a
  * heartbeat now and then). `force` makes the next piece go out whatever it holds.
@@ -112,9 +139,11 @@ export function createChunker(inputRate: number, onChunk: (data: string) => void
   let energy = 0;
   let quiet = 0;
   let forced = 1;
-  // The resampler: each output sample is the mean of the input samples it covers.
-  let sum = 0;
-  let count = 0;
+  // The resampler: each output sample is a weighted sum of the input around its place (a few tenths of a millisecond behind).
+  const rows = lowPass(inputRate);
+  const taps = rows[0].length;
+  const history = new Float32Array(taps * 2); // each sample twice, so that the last `taps` are always one run
+  let at = 0;
   let need = ratio;
 
   function emit(): void {
@@ -132,13 +161,14 @@ export function createChunker(inputRate: number, onChunk: (data: string) => void
     },
     push(samples) {
       for (let i = 0; i < samples.length; i++) {
-        sum += samples[i];
-        count++;
+        history[at] = history[at + taps] = samples[i];
+        at = (at + 1) % taps;
         need -= 1;
         if (need > 0) continue;
-        const v = clamp(sum / count, -1, 1);
-        sum = 0;
-        count = 0;
+        const row = rows[Math.min(PHASES - 1, Math.floor(-need * PHASES))]; // how far past its place the output sample is
+        let sum = 0;
+        for (let k = 0; k < taps; k++) sum += history[at + k] * row[taps - 1 - k];
+        const v = clamp(sum, -1, 1);
         // A rate below 16 kHz would owe more than one output sample here; no capture device gives that.
         need += ratio;
         chunk[filled++] = Math.round(v * 32767);

@@ -67,7 +67,8 @@ export type CallReason =
   | "mic_failed"
   | "unsupported"
   | "removed"
-  | "host_ended";
+  | "host_ended"
+  | "network";
 
 /** A call has at most this many people, me included: every two of them have their own peer connection (a mesh), so the load grows with the square. */
 export const CALL_MAX_PEOPLE = 4;

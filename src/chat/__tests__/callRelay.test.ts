@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAPTURE_STALE_MS, RELAY_AFTER_MS, RELAY_RETRY_MS, RELAY_STALE_MS, createCallFlow, type CallDeps } from "../callFlow";
+import { CAPTURE_STALE_MS, RELAY_AFTER_MS, NETWORK_LOST_MS, RELAY_RETRY_MS, RELAY_STALE_MS, createCallFlow, type CallDeps } from "../callFlow";
 import type { IceServer, Peer, PeerEvents } from "../net/call";
 import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, HARD_BACKLOG, MAX_BACKLOG, relayAudio, toBase64, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
 import type { Frame } from "../net/socket";
@@ -137,9 +137,7 @@ describe("falling back to the server", () => {
     await t.wait(2000);
     expect(t.relays()).toBe(before + 1);
     expect(t.lost()).toBeGreaterThan(0);
-    // not for ever at the same pace: each time twice as long, so that a person who has gone does not use up the month's tickets
-    await t.wait(RELAY_RETRY_MS * 12);
-    expect(t.relays() - before).toBeLessThanOrEqual(5);
+    await t.wait(4000); // still inside the 15 s the network is given
     t.flow.onFrame(t.frame("relay", { k: "NEW" }));
     t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 2, d: "TWO" });
     t.mic.chunk("MINE");
@@ -344,5 +342,43 @@ describe("sound that the phone stopped", () => {
     fresh.resume!();
     expect(resumed).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("a network that stays away", () => {
+  it("ends the call after 15 s without the other voice, and says it was the network", async () => {
+    const t = await answered();
+    t.peers[0].ev.onConnected();
+    t.peers[0].ev.onFailed();
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 1, d: "SOUND" });
+    await t.wait(NETWORK_LOST_MS - 1000);
+    expect(t.flow.busy()).toBe(true);
+    await t.wait(2000);
+    expect(t.flow.busy()).toBe(false);
+    expect(t.sent.at(-1)).toMatchObject({ op: "end", to: "bob" });
+    expect(t.views.at(-1)?.reason).toBe("network");
+  });
+
+  it("answers a relay for a call I am no longer in with its end", () => {
+    const t = setup();
+    t.flow.onFrame(t.frame("relay", { k: "TICKET" }));
+    expect(t.sent).toEqual([{ t: "call", id: "call1", to: "bob", op: "end" }]);
+  });
+});
+
+describe("down to 16 kHz", () => {
+  it("keeps the voice and takes out what would fold back as a wrong tone", () => {
+    for (const rate of [48000, 44100]) {
+      const level = (f: number) => {
+        const out: number[] = [];
+        const chunker = createChunker(rate, (data) => out.push(...decodeAdpcm(fromBase64(data))));
+        chunker.push(Float32Array.from({ length: rate }, (_, i) => 0.3 * Math.sin((2 * Math.PI * f * i) / rate)));
+        const part = out.slice(3200, 9600);
+        return Math.sqrt(part.reduce((sum, v) => sum + (v / 32768) ** 2, 0) / part.length) / (0.3 / Math.SQRT2);
+      };
+      expect(level(1000)).toBeGreaterThan(0.9);
+      expect(level(10_000)).toBeLessThan(0.05);
+      expect(level(12_000)).toBeLessThan(0.05);
+    }
   });
 });
