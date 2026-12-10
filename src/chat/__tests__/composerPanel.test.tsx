@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Conversation } from "../components/Conversation";
 import { setLang } from "../lang";
 import { initialState, useChat } from "../store";
@@ -210,6 +210,18 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
     fireEvent.change(screen.getByTestId("image-input"), { target: { files: [new File(["x"], "a.txt")] } });
     await waitFor(() => expect(screen.queryByRole("group", { name: "更多" })).toBeNull());
     expect(screen.getByText("无法发送或显示这张图片。")).toBeTruthy();
+  });
+
+  it("asks before sending a pasted picture, with the focus on send so that Enter sends it", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    render(<Conversation />);
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    fireEvent.paste(screen.getByPlaceholderText("输入消息"), { clipboardData: { files: [file] } });
+    const send = within(screen.getByRole("dialog")).getByRole("button", { name: "发送" });
+    expect(document.activeElement).toBe(send);
+    expect(sendImage).not.toHaveBeenCalled();
+    fireEvent.click(send); // what Enter does on a focused button
+    await waitFor(() => expect(sendImage).toHaveBeenCalledWith(CONV, file));
   });
 
   it("offers only emoji when the administrator has switched voice off (pictures and recordings share that switch)", () => {
