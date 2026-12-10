@@ -19,6 +19,61 @@ function Elapsed({ since }: { since: number }) {
   return <>{`${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`}</>;
 }
 
+/** The card keeps this much from the window's edges when it is moved (px), and an arrow key moves it this far. */
+const EDGE = 8;
+const STEP = 24;
+
+/**
+ * Lets the call card be moved out of the way by the bar at its top (a finger, the mouse, or the arrow keys). The offset from where it appears is
+ * kept while the call lasts and never takes the card off the screen. `shift` goes into `left` / `right` / `top`, not into a transform: a transform
+ * would make the lock cover (a fixed child) fill the card instead of the screen.
+ */
+function useMovable(active: boolean) {
+  const [shift, setShift] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ px: number; py: number; x: number; y: number; box: DOMRect } | null>(null);
+  useEffect(() => {
+    const back = () => setShift({ x: 0, y: 0 });
+    if (!active) back();
+    window.addEventListener("resize", back); // a turned phone: the old place may be off the screen
+    return () => window.removeEventListener("resize", back);
+  }, [active]);
+  const start = (grip: HTMLElement, px: number, py: number) => {
+    const box = grip.parentElement!.getBoundingClientRect();
+    drag.current = { px, py, ...shift, box };
+  };
+  const move = (px: number, py: number) => {
+    const d = drag.current;
+    if (!d) return;
+    const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+    setShift({
+      x: d.x + clamp(px - d.px, EDGE - d.box.left, window.innerWidth - EDGE - d.box.right),
+      y: d.y + clamp(py - d.py, EDGE - d.box.top, window.innerHeight - EDGE - d.box.bottom),
+    });
+  };
+  const stop = () => {
+    drag.current = null;
+  };
+  const grip = {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      start(e.currentTarget, e.clientX, e.clientY);
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => move(e.clientX, e.clientY),
+    onPointerUp: stop,
+    onPointerCancel: stop,
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      const by = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      start(e.currentTarget, 0, 0);
+      move(by[0], by[1]);
+      stop();
+    },
+  };
+  const style: React.CSSProperties | undefined = shift.x || shift.y ? { left: shift.x, right: -shift.x, top: 16 + shift.y } : undefined;
+  return { grip, style };
+}
+
 /** One person's voice, played from a hidden <audio> element (a call of several people has one each). */
 function MemberAudio({ stream, outputId }: { stream: MediaStream | null; outputId: string }) {
   const { a } = useLang();
@@ -69,6 +124,7 @@ export function CallOverlay() {
   const [asking, setAsking] = useState("");
   const [outputs, setOutputs] = useState<Output[]>([]);
   const [outputId, setOutputId] = useState("");
+  const movable = useMovable(!!call);
   useEffect(() => {
     if (!live) {
       setLocked(false);
@@ -129,7 +185,8 @@ export function CallOverlay() {
     n.waiting ? a.call.relayWaiting : n.path === "none" ? `${a.call.pathNone} (${n.ice})` : `${n.path === "relay" ? a.call.pathRelay : a.call.pathDirect} · ${n.flowing ? a.call.hearing : a.call.silent}`;
 
   return createPortal(
-    <div className="ch-call" role="dialog" aria-modal="false" aria-label={a.call.title} data-phase={call.phase}>
+    <div className="ch-call" role="dialog" aria-modal="false" aria-label={a.call.title} data-phase={call.phase} style={movable.style}>
+      <button type="button" className="ch-call-grip" aria-label={a.call.move} {...movable.grip} />
       {members.map((m) => (
         <MemberAudio key={m.userId} stream={m.stream} outputId={outputId} />
       ))}
