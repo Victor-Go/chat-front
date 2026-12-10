@@ -817,6 +817,20 @@ function addMessage(conv: string, msg: Msg): boolean {
   return i < 0;
 }
 
+/** How long the message from another chat stays over the open one. */
+export const POPUP_MS = 5000;
+
+/** Shows a message that arrived in another chat while one is open (without a chat open, the list's badges already say it). A newer one takes its place. */
+function popUp(conv: string, msg: Msg): void {
+  const st = useChat.getState();
+  if (document.hidden || st.section !== "contacts" || !st.activeConv || st.activeConv === conv) return;
+  const popup = { conv, msg };
+  patch({ popup });
+  setTimeout(() => {
+    if (useChat.getState().popup === popup) patch({ popup: null });
+  }, POPUP_MS);
+}
+
 /** Remembers the newest message time of a conversation (the contact list is ordered by it). */
 function noteActive(conv: string, time: number): void {
   const cur = useChat.getState().lastActive;
@@ -1088,7 +1102,7 @@ function forgetWiped(): void {
   const gone = (m: Msg) => m.payload !== null && m.epoch !== undefined && !s.epochs?.labels.has(m.epoch);
   const messages = Object.fromEntries(Object.entries(st.messages).map(([conv, list]) => [conv, list.map((m) => (gone(m) ? { ...m, payload: null, lost: "destroyed" as const } : m))]));
   const favorites = st.favorites.map((f) => (s.fav?.constants.has(f.gen) ? f : { ...f, text: null }));
-  patch({ messages, favorites });
+  patch({ messages, favorites, popup: null });
 }
 
 /** Back on the page, or back on the contacts part: the open chat now counts as looked at. */
@@ -1424,7 +1438,9 @@ export async function onFrame(f: Frame): Promise<void> {
     // Counted before the gap is filled: a gap load may bring this very message in, and it still has to be acted on once.
     const unseen = !(useChat.getState().messages[w.conv] ?? []).some((m) => m.seq === w.seq);
     if (known !== undefined && w.seq > known + 1) await loadHistory(w.conv).catch(() => {});
-    const isNew = addMessage(w.conv, await toMsg(w, w.senderId === myId));
+    const msg = await toMsg(w, w.senderId === myId);
+    const isNew = addMessage(w.conv, msg);
+    if (unseen && !msg.mine) popUp(w.conv, msg);
     // Only a chat that has been loaded keeps a position; for the others the first open loads the newest page itself.
     if (s.lastSeq.has(w.conv)) s.lastSeq.set(w.conv, Math.max(s.lastSeq.get(w.conv) ?? 0, w.seq));
     if (isNew && w.senderId !== myId && useChat.getState().sound) playChime();
@@ -1449,6 +1465,8 @@ export async function onFrame(f: Frame): Promise<void> {
     const seqs = Array.isArray(f.seqs) ? f.seqs.filter((n): n is number => Number.isInteger(n) && n > 0) : [];
     if (seqs.length > 0) {
       forgetDeleted(conv, seqs);
+      const popup = useChat.getState().popup;
+      if (popup?.conv === conv && seqs.includes(popup.msg.seq)) patch({ popup: null });
       void loadUnread().catch(() => {});
     }
   } else if (f.t === "read") {

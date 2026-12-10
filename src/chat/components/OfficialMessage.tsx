@@ -1,3 +1,4 @@
+import type { AppMessages } from "../i18nApp";
 import { useState } from "react";
 import { OFFICIAL_ID } from "../avatar";
 import { ApiError, requestViaCard, type Progress } from "../client";
@@ -7,6 +8,36 @@ import { cardStatus, parseCard, parseDeclined, parseGroupDeleted, parseGroupOwne
 import { nameText, useChat, type Msg } from "../store";
 import { useLang } from "../useChat";
 import { Avatar, Steps } from "./ui";
+
+/** The sentence of a system message that is only a sentence; null for the others (a card, or a kind this version does not know). */
+export function officialText(a: AppMessages, kind: string | undefined, data: Msg["data"]): string | null {
+  const by = (p: { handle?: string; aliased?: boolean } | null | undefined) => (p?.handle ? nameText(p.handle, p.aliased) : null);
+  if (kind === "contact_removed") {
+    const r = parseRemoved(data);
+    return r ? a.officialRemoved(nameText(r.handle, r.aliased), r.reason) : a.officialUnknown;
+  }
+  if (kind === "contact_declined") {
+    const d = parseDeclined(data);
+    return d ? a.officialDeclined(nameText(d.handle, d.aliased)) : a.officialUnknown;
+  }
+  if (kind === "group_deleted") {
+    const g = parseGroupDeleted(data);
+    return g ? a.officialGroupDeleted(g.name, g.reason, by(g.by)) : a.officialUnknown;
+  }
+  if (kind === "group_member_removed") {
+    const g = parseGroupMemberRemoved(data);
+    return g ? a.officialMemberRemoved(g.name, by(g.by)) : a.officialUnknown;
+  }
+  if (kind === "group_owner_transferred") {
+    const g = parseGroupOwnerTransferred(data);
+    return g ? a.officialOwnerTransferred(g.name, by(g.by)) : a.officialUnknown;
+  }
+  if (kind === "group_owner_taken") {
+    const g = parseGroupOwnerTaken(data);
+    return g ? a.officialOwnerTaken(g.name, by(g.by)) : a.officialUnknown;
+  }
+  return null;
+}
 
 /** One message of the read-only official conversation: a full-width system card, never a bubble (nothing a person writes can imitate it). */
 export function OfficialMessage({ m, selecting }: { m: Msg; selecting: boolean }) {
@@ -18,67 +49,12 @@ export function OfficialMessage({ m, selecting }: { m: Msg; selecting: boolean }
   const [note, setNote] = useState(false);
   const when = (t: number) => `${formatDay(t, Date.now(), lang, { today: a.today, yesterday: a.yesterday })} ${formatClock(t, lang)}`;
 
-  if (m.kind === "contact_removed") {
-    const r = parseRemoved(m.data);
+  const said = officialText(a, m.kind, m.data);
+  if (said !== null) {
     return (
-      <div className="ch-system" role="note" data-official="contact_removed">
+      <div className="ch-system" role="note" data-official={m.kind}>
         <Avatar userId={OFFICIAL_ID} size={18} />
-        <strong>{r ? a.officialRemoved(nameText(r.handle, r.aliased), r.reason) : a.officialUnknown}</strong>
-        <span>{formatClock(m.time, lang)}</span>
-      </div>
-    );
-  }
-
-  if (m.kind === "contact_declined") {
-    const d = parseDeclined(m.data);
-    return (
-      <div className="ch-system" role="note" data-official="contact_declined">
-        <Avatar userId={OFFICIAL_ID} size={18} />
-        <strong>{d ? a.officialDeclined(nameText(d.handle, d.aliased)) : a.officialUnknown}</strong>
-        <span>{formatClock(m.time, lang)}</span>
-      </div>
-    );
-  }
-
-  if (m.kind === "group_deleted") {
-    const g = parseGroupDeleted(m.data);
-    return (
-      <div className="ch-system" role="note" data-official="group_deleted">
-        <Avatar userId={OFFICIAL_ID} size={18} />
-        <strong>{g ? a.officialGroupDeleted(g.name, g.reason, g.by?.handle ? nameText(g.by.handle, g.by.aliased) : null) : a.officialUnknown}</strong>
-        <span>{formatClock(m.time, lang)}</span>
-      </div>
-    );
-  }
-
-  if (m.kind === "group_member_removed") {
-    const g = parseGroupMemberRemoved(m.data);
-    return (
-      <div className="ch-system" role="note" data-official="group_member_removed">
-        <Avatar userId={OFFICIAL_ID} size={18} />
-        <strong>{g ? a.officialMemberRemoved(g.name, g.by?.handle ? nameText(g.by.handle, g.by.aliased) : null) : a.officialUnknown}</strong>
-        <span>{formatClock(m.time, lang)}</span>
-      </div>
-    );
-  }
-
-  if (m.kind === "group_owner_transferred") {
-    const g = parseGroupOwnerTransferred(m.data);
-    return (
-      <div className="ch-system" role="note" data-official="group_owner_transferred">
-        <Avatar userId={OFFICIAL_ID} size={18} />
-        <strong>{g ? a.officialOwnerTransferred(g.name, g.by?.handle ? nameText(g.by.handle, g.by.aliased) : null) : a.officialUnknown}</strong>
-        <span>{formatClock(m.time, lang)}</span>
-      </div>
-    );
-  }
-
-  if (m.kind === "group_owner_taken") {
-    const g = parseGroupOwnerTaken(m.data);
-    return (
-      <div className="ch-system" role="note" data-official="group_owner_taken">
-        <Avatar userId={OFFICIAL_ID} size={18} />
-        <strong>{g ? a.officialOwnerTaken(g.name, g.by?.handle ? nameText(g.by.handle, g.by.aliased) : null) : a.officialUnknown}</strong>
+        <strong>{said}</strong>
         <span>{formatClock(m.time, lang)}</span>
       </div>
     );

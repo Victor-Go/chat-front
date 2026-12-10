@@ -209,6 +209,8 @@ export interface ChatState {
   /** Bumped when the server says the AWS usage snapshot changed (notice "aws"), and when the socket comes back: the usage page reads it again. */
   awsTick: number;
   activeConv: string | null;
+  /** A message that just arrived in another chat than the open one, shown for a few seconds over the open one. */
+  popup: { conv: string; msg: Msg } | null;
   socket: SocketState;
   /** Idle logout in minutes; always starts at the default and is never saved. */
   idleMinutes: number;
@@ -296,6 +298,7 @@ export const initialState: ChatState = {
   welcome: false,
   awsTick: 0,
   activeConv: null,
+  popup: null,
   socket: "idle",
   idleMinutes: DEFAULT_IDLE_MINUTES,
   notice: null,

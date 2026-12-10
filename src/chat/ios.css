@@ -232,6 +232,11 @@
   --sep-left: 16px;
 }
 
+/* A field standing in a group by itself (the code name editor) keeps the same distance from the edges as a row. */
+.ios-group > .ch-field {
+  padding: 12px 16px;
+}
+
 .ios-form .ch-input {
   background: transparent;
 }
