@@ -82,6 +82,8 @@ export const RELAY_RETRY_MAX_MS = 20_000;
 export const CAPTURE_STALE_MS = 8000;
 /** A quiet person is still heard every 3 s (the heartbeat): this long without a piece means the way is broken. */
 export const RELAY_STALE_MS = 8000;
+/** With nothing of a person's voice for this long (the network is gone, on one side or the other), the call with them ends. */
+export const NETWORK_LOST_MS = 15_000;
 /** A ticket lasts 10 minutes: a new one is given this often. */
 export const RELAY_RENEW_MS = 8 * 60_000;
 /** A `relay` from somebody I sent one to longer ago than this is answered with mine: theirs may be a retry because mine never arrived. */
@@ -129,6 +131,8 @@ interface Member {
   /** Device time when the audio of this pair came up, for the length in the record. */
   connectedAt: number | null;
   recorded: boolean;
+  /** Since when the direct path has been lost (null: it is not). */
+  lostAt: number | null;
   fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   /** Set once the pair's audio goes over the server. `ticket` is what lets me send to them. */
   relay: { player: RelayPlayer; ticket: string; heardAt: number | null; sentAt: number; tries: number; seq: number; timer: ReturnType<typeof setInterval> | undefined } | null;
@@ -165,8 +169,8 @@ interface Current {
 }
 
 /** What a person leaving says about how the call ended when nobody else is left. */
-type Why = "noanswer" | "declined" | "ended" | "failed" | "refused";
-const LAST: Record<Exclude<Why, "refused">, CallReason> = { noanswer: "no_answer", declined: "declined", ended: "ended", failed: "failed" };
+type Why = "noanswer" | "declined" | "ended" | "failed" | "refused" | "network";
+const LAST: Record<Exclude<Why, "refused">, CallReason> = { noanswer: "no_answer", declined: "declined", ended: "ended", failed: "failed", network: "network" };
 
 /** The invite's description with the call's host in it (an older client reads only `type` and `sdp`). */
 function withHost(description: string, host: string): string {
@@ -224,6 +228,7 @@ export function createCallFlow(d: CallDeps) {
       delayAt: -Infinity,
       connectedAt: null,
       recorded: false,
+      lostAt: null,
       fallbackTimer: undefined,
       relay: null,
       ...init,
@@ -337,6 +342,7 @@ export function createCallFlow(d: CallDeps) {
     clearTimeout(m.connectTimer);
     clearTimeout(m.fallbackTimer);
     m.fallbackTimer = undefined;
+    m.lostAt = null;
     m.state = "connected";
     m.connectedAt ??= d.now();
     if (c.view.phase !== "active") {
@@ -415,12 +421,18 @@ export function createCallFlow(d: CallDeps) {
     const status = () => ({ conn: m.state, ice: "", path: "relay" as const, flowing: relay.heardAt !== null && d.now() - relay.heardAt < 2 * NET_POLL_MS, waiting: !relay.ticket, ...(m.delayMs !== undefined && !stale() ? { delayMs: m.delayMs } : {}) });
     const stale = () => relay.heardAt !== null && d.now() - relay.heardAt > RELAY_STALE_MS;
     m.net = status();
-    armConnect(c, m);
+    clearTimeout(m.connectTimer); // from here the rule is NETWORK_LOST_MS without their voice
+    const since = m.lostAt ?? d.now();
     sendRelay(c, m);
     let polls = 0;
     relay.timer = setInterval(() => {
       if (cur !== c || m.relay !== relay) return;
       d.relay?.resume?.();
+      if (d.now() - (relay.heardAt ?? since) >= NETWORK_LOST_MS) {
+        sendTo(c, m.userId, "end"); // lost if it is my network that is gone: they come to the same end by themselves
+        dropMember(c, m, "network");
+        return;
+      }
       if (c.capture && (d.now() - c.chunkAt >= CAPTURE_STALE_MS || c.mic?.getAudioTracks().some((t) => t.readyState === "ended"))) restartCapture(c);
       // Nothing from them: a new ticket for them, and a look at my own socket (with the direct connection closed, nothing else would notice that
       // it is dead, after a change of network for one).
@@ -482,6 +494,7 @@ export function createCallFlow(d: CallDeps) {
       onLost: () => {
         if (!live()) return;
         d.pathLost?.();
+        m.lostAt ??= d.now();
         m.fallbackTimer ??= setTimeout(() => {
           m.fallbackTimer = undefined;
           if (live()) switchToRelay(c, m);
@@ -490,7 +503,7 @@ export function createCallFlow(d: CallDeps) {
       onFailed: () => {
         if (!live() || switchToRelay(c, m)) return;
         sendTo(c, m.userId, "end");
-        dropMember(c, m, "failed");
+        dropMember(c, m, m.connectedAt === null ? "failed" : "network");
       },
       onRenegotiate: (offer) => live() && sendTo(c, m.userId, "offer", offer),
     };
@@ -817,7 +830,11 @@ export function createCallFlow(d: CallDeps) {
       }
 
       const c = cur;
-      if (!c || c.view.id !== id) return;
+      if (!c || c.view.id !== id) {
+        // Somebody still relaying in a call I have left (I signed out, or loaded the page again): tell them it is over.
+        if (op === "relay" && from && id && d.isContact(from)) send({ id, to: from, op: "end" });
+        return;
+      }
 
       if (op === "failed") {
         // The server did not relay my invite (or a later frame): only the refusal of an invite that nobody has answered is taken. It does not say whom the

@@ -61,7 +61,7 @@ export interface PeerNet {
 export type PeerFactory = (config: RTCConfiguration) => RTCPeerConnection;
 
 /** How long a lost path may stay lost before the call (or, in a group, this person) is given up. A short loss often heals by itself or by a restart. */
-export const DISCONNECT_GRACE_MS = 12_000;
+export const DISCONNECT_GRACE_MS = 15_000;
 /** How long a path may be "disconnected" before the side that offered first restarts it ("failed" restarts at once). */
 export const RESTART_DELAY_MS = 1500;
 /** The most restarts one connection makes: each costs two frames. */
