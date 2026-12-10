@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatSocket, CONNECT_TIMEOUT_MS, SWITCH_DELAY_MS } from "../net/socket";
+import { ChatSocket, CONNECT_TIMEOUT_MS, PROBE_MS, SWITCH_DELAY_MS } from "../net/socket";
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -45,6 +45,21 @@ async function started() {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("ChatSocket check", () => {
+  it("leaves a connection that answers alone, and replaces one that says nothing", async () => {
+    const { sock } = await started();
+    vi.useFakeTimers();
+    sock.check();
+    FakeSocket.last.onmessage?.({ data: JSON.stringify({ t: "pong" }) });
+    await vi.advanceTimersByTimeAsync(PROBE_MS);
+    expect(FakeSocket.all.length).toBe(1);
+    sock.check();
+    await vi.advanceTimersByTimeAsync(PROBE_MS);
+    expect(FakeSocket.all.length).toBe(2);
+    sock.stop();
+  });
 });
 
 describe("ChatSocket final closes", () => {

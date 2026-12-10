@@ -251,7 +251,7 @@ describe("the call button", () => {
     useChat.setState({ account: { ...useChat.getState().account, canCall: true } });
     render(<Conversation />);
     expect((screen.getByLabelText("语音通话") as HTMLButtonElement).disabled).toBe(false);
-    act(() => useChat.setState({ call: { id: "x", userId: "peer", dir: "out", phase: "calling", muted: false, startedAt: null, remote: null } }));
+    act(() => useChat.setState({ call: { id: "x", userId: "peer", dir: "out", phase: "calling", muted: false, startedAt: null, members: [] } }));
     expect((screen.getByLabelText("语音通话") as HTMLButtonElement).disabled).toBe(true);
   });
 });

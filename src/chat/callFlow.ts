@@ -1,28 +1,38 @@
 import type { Frame } from "./net/socket";
 import { MicError, type IceServer, type Peer, type PeerEvents } from "./net/call";
-import type { CallOutcome, CallReason, CallView } from "./store";
+import type { RelayAudio, RelayPlayer } from "./net/relayAudio";
+import { CALL_MAX_PEOPLE, type CallMember, type CallOutcome, type CallReason, type CallView } from "./store";
 
 /**
- * The life of one voice call (docs/protocol.md section 9b of the chat server). The audio is WebRTC between the two browsers; this decides what
- * to send and what a frame means. Everything it touches is handed in, so a test can drive it with a fake peer and no network.
+ * The life of one voice call (docs/protocol.md section 9b of the chat server). The audio is WebRTC between the browsers; this decides what to send
+ * and what a frame means. Everything it touches is handed in, so a test can drive it with a fake peer and no network.
  *
- *   caller:  invite -> (answer) -> ice both ways -> connected -> end
- *   callee:  rings on invite -> answer (or decline) -> ice both ways -> connected -> end
+ * A call has up to four people and is a mesh: every two people have their own peer connection, and the server only ever relays a frame from one person
+ * to one other (the pair must be contacts). It keeps no call state, so everything about who is in the call lives here, in every client.
  *
- * One call at a time. A frame whose call id is not the current one is ignored (the server relays blindly).
+ *   caller:  invite -> (answer) -> connected -> end                       (one pair, exactly as a call of two)
+ *   callee:  rings on invite -> answer (or decline) -> connected -> end
+ *   more:    anybody who may call can invite another contact while in the call (`invite` with `with`: who is in it); whoever answers sends `join` to
+ *            the others; of two people who are both in, the one with the smaller user id sends an `offer` (no ring), the other answers it.
+ *
+ * One call at a time. A frame whose call id is not the current one is ignored (the server relays blindly); within the call a pair is told apart by `from`.
  *
  * **Presence is never revealed passively** (protocol section 9b): a callee who is already on a call, or whose browser cannot call, sends nothing; the
  * caller keeps hearing the ringback until the ring time is up and the call ends as "no answer", exactly as for somebody who is not there. There is no
- * "offline" or "busy" on the caller's screen. The one exception is the callee's own decision to decline: it is sent at once and ends the caller's call.
+ * "offline" or "busy" on the caller's screen. The one exception is the callee's own decision to decline: it is sent at once and ends that person's ring.
  *
- * Every call that rang leaves one message in the chat, written by the caller (`record`).
+ * **No direct path.** A pair whose connection does not come up (or is lost) sends its audio over the server instead: each side sends `relay`, the
+ * server hands the other side a ticket for that socket, and `{t:"a"}` frames with the audio go with the ticket. Once a pair relays it stays so.
+ *
+ * Every person I rang leaves one message in the chat with them, written by me (`record`).
  */
 export interface CallDeps {
   /** Sends a frame on the chat socket; false when it is not open. */
   send: (frame: Frame) => boolean;
   iceServers: () => Promise<IceServer[]>;
   microphone: () => Promise<MediaStream>;
-  makePeer: (ice: IceServer[], mic: MediaStream, ev: PeerEvents) => Peer;
+  /** `offerer`: this side makes the first offer of the pair (and so restarts a lost path). */
+  makePeer: (ice: IceServer[], mic: MediaStream, ev: PeerEvents, offerer: boolean) => Peer;
   /** Shows (or, with null, clears) the call on screen. */
   show: (view: CallView | null) => void;
   /** Keeps the session alive (a `ping` is not activity, and a call must not be cut by the idle timer). */
@@ -31,7 +41,7 @@ export interface CallDeps {
   ring: (on: boolean) => void;
   /** The ringback tone the caller hears while the other end rings (and the same while nobody answers). */
   ringback: (on: boolean) => void;
-  /** Leaves the call record in the chat with this person: the caller's client does it once, when a call that rang has ended. */
+  /** Leaves the call record in the chat with this person: written by whoever rang them, once, when that person's part of the call has ended. */
   record: (userId: string, outcome: CallOutcome, sec: number) => void;
   /** Tells the person about an incoming call when the page is not being looked at. */
   notify: (userId: string) => void;
@@ -41,11 +51,15 @@ export interface CallDeps {
   now: () => number;
   /** Can this browser make and take calls at all? When it cannot, an invite is ignored without a sound or a word (the caller sees "no answer"). */
   supported: () => boolean;
-  /** My own user id: it decides which of two calls that cross is kept (the smaller id wins). Empty when not known, and then nothing is resolved. */
+  /** My own user id: it decides which of two calls that cross is kept, and which of two people offers (the smaller id wins). Empty when not known. */
   myId: () => string;
+  /** The audio over the server for pairs with no direct path; without it (or when the server has none) such a pair fails. */
+  relay?: RelayAudio & { offered: () => boolean };
+  /** The media path was lost: a good moment to make sure the chat socket is not a dead one (a phone that changed networks). */
+  pathLost?: () => void;
 }
 
-/** How long a call rings before the caller gives up and the callee stops ringing. */
+/** How long a call rings before the caller gives up and the callee stops ringing (for each person rung). */
 export const RING_MS = 45_000;
 /** How long the end of a call stays on screen. */
 export const ENDED_MS = 3000;
@@ -53,6 +67,16 @@ export const ENDED_MS = 3000;
 export const KEEPALIVE_MS = 30_000;
 /** How often the media path is looked at for the small status line of the call screen. */
 export const NET_POLL_MS = 2000;
+/** How long the path to one person may take to come up once both are in the call; then that person is shown as not connected. */
+export const CONNECT_MS = 30_000;
+/** How long a direct path (or one through TURN) may take before the pair goes over the server. */
+export const RELAY_AFTER_MS = 6000;
+/** While nothing has been heard over the server, `relay` is sent again this often (a frame may have been lost with a socket). */
+export const RELAY_RETRY_MS = 5000;
+/** A ticket lasts 10 minutes: a new one is given this often. */
+export const RELAY_RENEW_MS = 8 * 60_000;
+/** A `relay` from somebody I sent one to longer ago than this is answered with mine: theirs may be a retry because mine never arrived. */
+export const RELAY_ECHO_MS = 4000;
 
 /** The server's reasons for refusing an invite, as the screen says them. */
 const FAILED: Record<string, CallReason> = {
@@ -63,43 +87,138 @@ const FAILED: Record<string, CallReason> = {
   bad_request: "failed",
 };
 
+/**
+ * ringing: I rang them and they have not answered. waiting: they are in this call as far as I know but there is no connection to them yet (they have not
+ * said they are in, or I wait for their offer). connecting / connected: the peer connection. failed: it could not be made.
+ */
+type MemberState = "ringing" | "waiting" | "connecting" | "connected" | "failed";
+
+interface Member {
+  userId: string;
+  /** I rang them: they get a record. */
+  invited: boolean;
+  /** They are in the call (they answered, or said `join`). */
+  joined: boolean;
+  /** I have told them that I am in. */
+  told: boolean;
+  state: MemberState;
+  peer: Peer | null;
+  /** Candidates that came before the peer existed (the callee has not answered yet). */
+  early: string[];
+  /** Local candidates wait here until the invite, offer or answer is out: the other side cannot use them before. */
+  outbox: string[] | null;
+  stream: MediaStream | null;
+  net: CallMember["net"];
+  ringTimer: ReturnType<typeof setTimeout> | undefined;
+  connectTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Polls the media path while the call is being made or on (diagnose); lastBytes tells whether audio is still arriving. */
+  netTimer: ReturnType<typeof setInterval> | undefined;
+  lastBytes: number;
+  /** Device time when the audio of this pair came up, for the length in the record. */
+  connectedAt: number | null;
+  recorded: boolean;
+  fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set once the pair's audio goes over the server. `ticket` is what lets me send to them. */
+  relay: { player: RelayPlayer; ticket: string; heardAt: number | null; sentAt: number; seq: number; timer: ReturnType<typeof setInterval> | undefined } | null;
+}
+
 interface Current {
   view: CallView;
   /** Bumped by every new call and by finishing: an await that returns after that is dropped. */
   token: number;
-  peer: Peer | null;
   mic: MediaStream | null;
-  /** The caller's offer, kept while the callee decides. */
+  ice: IceServer[];
+  /** The other people, in the order they were added. */
+  members: Map<string, Member>;
+  /** I am in the call: the caller from the start, a callee once it has answered. */
+  joined: boolean;
+  /** The person whose invite I got (empty when I made the call). */
+  inviter: string;
+  /** The inviter's offer, kept while the callee decides. */
   offer: string;
-  /** Candidates that came before the peer existed (the callee has not answered yet). */
-  early: string[];
-  /** Local candidates wait here until the invite or the answer is out: the other side cannot use them before. */
-  outbox: string[] | null;
+  /** Whom my last invite went to: the server's refusal (`failed`) does not say. */
+  lastInvite: string;
   ringTimer: ReturnType<typeof setTimeout> | undefined;
   keepTimer: ReturnType<typeof setInterval> | undefined;
-  /** Polls the media path while the call is being made or on (diagnose); lastBytes tells whether audio is still arriving. */
-  netTimer: ReturnType<typeof setInterval> | undefined;
-  lastBytes: number;
-  /** The invite went out: the call rang, so it leaves a record. */
-  invited: boolean;
+  /** The microphone cut into pieces, while any pair relays. */
+  capture: ReturnType<RelayAudio["capture"]> | null;
+  seq: number;
 }
+
+/** What a person leaving says about how the call ended when nobody else is left. */
+type Why = "noanswer" | "declined" | "ended" | "failed" | "refused";
+const LAST: Record<Exclude<Why, "refused">, CallReason> = { noanswer: "no_answer", declined: "declined", ended: "ended", failed: "failed" };
 
 export function createCallFlow(d: CallDeps) {
   let cur: Current | null = null;
   let counter = 0;
   let endedTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const show = () => cur && d.show({ ...cur.view });
+  const memberView = (m: Member): CallMember => ({
+    userId: m.userId,
+    state: m.state === "waiting" ? "ringing" : m.state,
+    stream: m.stream,
+    ...(m.net ? { net: m.net } : {}),
+  });
+  const show = () => cur && d.show({ ...cur.view, members: [...cur.members.values()].map(memberView) });
   const patchView = (p: Partial<CallView>) => {
     if (!cur) return;
     cur.view = { ...cur.view, ...p };
     show();
   };
 
+  function newMember(userId: string, state: MemberState, init: Partial<Member> = {}): Member {
+    return {
+      userId,
+      invited: false,
+      joined: false,
+      told: false,
+      state,
+      peer: null,
+      early: [],
+      outbox: [],
+      stream: null,
+      net: undefined,
+      ringTimer: undefined,
+      connectTimer: undefined,
+      netTimer: undefined,
+      lastBytes: 0,
+      connectedAt: null,
+      recorded: false,
+      fallbackTimer: undefined,
+      relay: null,
+      ...init,
+    };
+  }
+
+  function teardown(m: Member): void {
+    clearTimeout(m.ringTimer);
+    clearTimeout(m.connectTimer);
+    clearTimeout(m.fallbackTimer);
+    clearInterval(m.netTimer);
+    clearInterval(m.relay?.timer);
+    m.relay?.player.close();
+    m.relay = null;
+    m.peer?.close();
+    m.peer = null;
+  }
+
   /**
-   * Releases everything of the current call. `reason` shows how it ended for a moment; without one the screen clears at once. For a call I made that
-   * rang, the record is written here: answered (with the seconds from the moment the audio came up), or what `opts.record` says it was while nobody had
-   * answered, or failed (answered but the audio never came up). `opts.silent` writes none (signing out; the server refused the invite).
+   * The record of one person I rang, written once: answered (with the seconds from the moment the audio of that pair came up), or what `fallback` says
+   * it was while they had not answered, or failed (they answered but the audio never came up).
+   */
+  function recordMember(m: Member, fallback?: "noanswer" | "cancelled" | "declined"): void {
+    if (!m.invited || m.recorded) return;
+    m.recorded = true;
+    if (m.connectedAt !== null) d.record(m.userId, "answered", Math.max(0, Math.floor((d.now() - m.connectedAt) / 1000)));
+    else if (fallback) d.record(m.userId, fallback, 0);
+    else if (m.state === "connecting" || m.state === "failed") d.record(m.userId, "failed", 0);
+  }
+
+  /**
+   * Releases everything of the current call. `reason` shows how it ended for a moment; without one the screen clears at once. The people I rang who are
+   * still in it leave their record here (`opts.record` is what it was for those who had not answered). `opts.silent` writes none (signing out; the
+   * server refused the invite; the records were written as each person left).
    */
   function finish(reason?: CallReason, opts: { record?: "noanswer" | "cancelled" | "declined"; silent?: boolean } = {}): void {
     const c = cur;
@@ -108,20 +227,18 @@ export function createCallFlow(d: CallDeps) {
     counter++;
     clearTimeout(c.ringTimer);
     clearInterval(c.keepTimer);
-    clearInterval(c.netTimer);
     d.ring(false);
     d.ringback(false);
-    if (c.view.dir === "out" && c.invited && !opts.silent) {
-      const up = c.view.startedAt;
-      if (up !== null) d.record(c.view.userId, "answered", Math.max(0, Math.floor((d.now() - up) / 1000)));
-      else if (opts.record) d.record(c.view.userId, opts.record, 0);
-      else if (c.view.phase === "connecting") d.record(c.view.userId, "failed", 0);
+    for (const m of c.members.values()) {
+      if (!opts.silent) recordMember(m, opts.record);
+      teardown(m);
     }
-    c.peer?.close();
+    c.capture?.stop();
+    c.capture = null;
     for (const t of c.mic?.getTracks() ?? []) t.stop();
     clearTimeout(endedTimer);
     if (reason) {
-      d.show({ ...c.view, phase: "ended", reason, remote: null });
+      d.show({ ...c.view, phase: "ended", reason, members: [] });
       endedTimer = setTimeout(() => d.show(null), ENDED_MS);
     } else d.show(null);
   }
@@ -129,55 +246,156 @@ export function createCallFlow(d: CallDeps) {
   function send(frame: Record<string, unknown>): boolean {
     return d.send({ t: "call", ...frame });
   }
+  const sendTo = (c: Current, userId: string, op: string, data?: string, extra: Record<string, unknown> = {}): boolean =>
+    send({ id: c.view.id, to: userId, op, ...(data !== undefined ? { data } : {}), ...extra });
 
-  /** Local candidates go out once the invite / answer has, in order. */
-  function sendCandidate(c: Current, json: string): void {
-    if (c.outbox) c.outbox.push(json);
-    else send({ id: c.view.id, to: c.view.userId, op: "ice", data: json });
+  /** Local candidates go out once the invite / offer / answer of that pair has, in order. */
+  function sendCandidate(c: Current, m: Member, json: string): void {
+    if (m.outbox) m.outbox.push(json);
+    else sendTo(c, m.userId, "ice", json);
   }
-  function flushOutbox(c: Current): void {
-    const queued = c.outbox ?? [];
-    c.outbox = null;
-    for (const json of queued) send({ id: c.view.id, to: c.view.userId, op: "ice", data: json });
+  function flushOutbox(c: Current, m: Member): void {
+    const queued = m.outbox ?? [];
+    m.outbox = null;
+    for (const json of queued) sendTo(c, m.userId, "ice", json);
   }
 
-  /** Starts polling how the media path is doing (a peer that cannot say is not polled). */
-  function watchNet(c: Current): void {
-    const peer = c.peer;
+  /** Is anybody left whom the call can still be with? (A person who has not said anything, and whom I did not ring, is not counted.) */
+  const anyoneLeft = (c: Current): boolean => [...c.members.values()].some((m) => m.state !== "failed" && (m.state !== "waiting" || m.joined));
+
+  /** A person's part of the call is over. The call goes on with the others, and ends when nobody is left. */
+  function dropMember(c: Current, m: Member, why: Why, refusedAs?: CallReason): void {
+    if (cur !== c || c.members.get(m.userId) !== m) return;
+    c.members.delete(m.userId);
+    if (why !== "refused") recordMember(m, why === "noanswer" || why === "declined" ? why : undefined);
+    teardown(m);
+    if (!anyoneLeft(c)) {
+      // Those who are left (only people the path to whom failed) leave their records now; when nobody is, they were written as each one left.
+      const failedLeft = [...c.members.values()].some((x) => x.state === "failed");
+      finish(why === "refused" ? (refusedAs ?? "failed") : failedLeft ? "failed" : LAST[why], { silent: c.members.size === 0 });
+    }
+    else show();
+  }
+
+  /** The path to one person could not be made in time. The call goes on with the others; this person stays on the screen as not connected. */
+  function failPair(c: Current, m: Member): void {
+    if (cur !== c || c.members.get(m.userId) !== m || m.state === "connected") return;
+    teardown(m);
+    m.state = "failed";
+    if (!anyoneLeft(c)) finish("failed");
+    else show();
+  }
+
+  function armConnect(c: Current, m: Member): void {
+    clearTimeout(m.connectTimer);
+    clearTimeout(m.fallbackTimer);
+    m.connectTimer = setTimeout(() => failPair(c, m), CONNECT_MS);
+    if (!m.relay) m.fallbackTimer = setTimeout(() => cur === c && c.members.get(m.userId) === m && m.state === "connecting" && switchToRelay(c, m), RELAY_AFTER_MS);
+  }
+
+  /** The audio of a pair is up (directly, or the first piece of theirs arrived over the server). */
+  function connected(c: Current, m: Member): void {
+    clearTimeout(m.connectTimer);
+    clearTimeout(m.fallbackTimer);
+    m.fallbackTimer = undefined;
+    m.state = "connected";
+    m.connectedAt ??= d.now();
+    if (c.view.phase !== "active") {
+      clearTimeout(c.ringTimer);
+      d.ringback(false);
+      patchView({ phase: "active", startedAt: d.now() });
+      d.touch();
+      clearInterval(c.keepTimer);
+      c.keepTimer = setInterval(d.touch, KEEPALIVE_MS);
+    } else show();
+  }
+
+  function sendRelay(c: Current, m: Member): void {
+    if (!m.relay) return;
+    m.relay.sentAt = d.now();
+    sendTo(c, m.userId, "relay");
+  }
+
+  /** The pieces of my voice go to everybody who relays and has given me a ticket, in one frame. */
+  function startCapture(c: Current): void {
+    if (c.capture || !c.mic || !d.relay) return;
+    c.capture = d.relay.capture(c.mic, (data) => {
+      if (cur !== c) return;
+      const k = [...c.members.values()].map((m) => m.relay?.ticket).filter(Boolean);
+      if (k.length) d.send({ t: "a", k, c: c.view.id, s: ++c.seq, d: data });
+    });
+  }
+
+  /** Sends this pair's audio over the server from now on. False when that is not possible (then the pair goes on, or fails, as before). */
+  function switchToRelay(c: Current, m: Member): boolean {
+    if (cur !== c || c.members.get(m.userId) !== m) return false;
+    if (m.relay) return true;
+    if (!d.relay?.offered() || !d.relay.supported() || !c.mic) return false;
+    clearTimeout(m.fallbackTimer);
+    clearInterval(m.netTimer);
+    m.peer?.close();
+    m.peer = null;
+    const relay: NonNullable<Member["relay"]> = (m.relay = { player: d.relay.player(), ticket: "", heardAt: null, sentAt: 0, seq: 0, timer: undefined });
+    m.stream = relay.player.stream;
+    m.state = "connecting";
+    armConnect(c, m);
+    sendRelay(c, m);
+    let polls = 0;
+    relay.timer = setInterval(() => {
+      if (cur !== c || m.relay !== relay) return;
+      if (d.now() - relay.sentAt >= (relay.heardAt === null ? RELAY_RETRY_MS : RELAY_RENEW_MS)) sendRelay(c, m);
+      if (++polls % 2 === 0) {
+        m.net = { conn: m.state, ice: "", path: "relay", flowing: relay.heardAt !== null && d.now() - relay.heardAt < 2 * NET_POLL_MS };
+        show();
+      }
+    }, NET_POLL_MS / 2);
+    show();
+    return true;
+  }
+
+  /** Starts polling how the media path to one person is doing (a peer that cannot say is not polled). */
+  function watchNet(c: Current, m: Member): void {
+    const peer = m.peer;
     if (!peer?.diagnose) return;
-    clearInterval(c.netTimer);
-    c.netTimer = setInterval(() => {
+    clearInterval(m.netTimer);
+    m.netTimer = setInterval(() => {
       peer
         .diagnose?.()
         .then((n) => {
-          if (cur !== c) return;
-          const flowing = n.bytesIn > c.lastBytes;
-          c.lastBytes = n.bytesIn;
-          patchView({ net: { conn: n.conn, ice: n.ice, path: n.path, flowing } });
+          if (cur !== c || c.members.get(m.userId) !== m) return;
+          const flowing = n.bytesIn > m.lastBytes;
+          m.lastBytes = n.bytesIn;
+          m.net = { conn: n.conn, ice: n.ice, path: n.path, flowing };
+          show();
         })
         .catch(() => {});
     }, NET_POLL_MS);
   }
 
-  function events(c: Current): PeerEvents {
-    const live = () => cur === c;
+  function events(c: Current, m: Member): PeerEvents {
+    const live = () => cur === c && c.members.get(m.userId) === m;
     return {
-      onCandidate: (json) => live() && sendCandidate(c, json),
-      onRemoteStream: (stream) => live() && patchView({ remote: stream }),
-      onConnected: () => {
+      onCandidate: (json) => live() && sendCandidate(c, m, json),
+      onRemoteStream: (stream) => {
         if (!live()) return;
-        clearTimeout(c.ringTimer);
-        d.ringback(false);
-        patchView({ phase: "active", startedAt: d.now() });
-        d.touch();
-        clearInterval(c.keepTimer);
-        c.keepTimer = setInterval(d.touch, KEEPALIVE_MS);
+        m.stream = stream;
+        show();
+      },
+      onConnected: () => live() && connected(c, m),
+      onLost: () => {
+        if (!live()) return;
+        d.pathLost?.();
+        m.fallbackTimer ??= setTimeout(() => {
+          m.fallbackTimer = undefined;
+          if (live()) switchToRelay(c, m);
+        }, RELAY_AFTER_MS);
       },
       onFailed: () => {
-        if (!live()) return;
-        send({ id: c.view.id, to: c.view.userId, op: "end" });
-        finish("failed");
+        if (!live() || switchToRelay(c, m)) return;
+        sendTo(c, m.userId, "end");
+        dropMember(c, m, "failed");
       },
+      onRenegotiate: (offer) => live() && sendTo(c, m.userId, "offer", offer),
     };
   }
 
@@ -198,25 +416,82 @@ export function createCallFlow(d: CallDeps) {
       return null;
     }
     c.mic = mic;
+    c.ice = ice;
     return { ice, mic };
   }
 
   function newCurrent(userId: string, dir: "out" | "in", id: string): Current {
     clearTimeout(endedTimer);
     return {
-      view: { id, userId, dir, phase: dir === "out" ? "calling" : "ringing", muted: false, startedAt: null, remote: null },
+      view: { id, userId, dir, phase: dir === "out" ? "calling" : "ringing", muted: false, startedAt: null, members: [] },
       token: ++counter,
-      peer: null,
       mic: null,
+      ice: [],
+      members: new Map(),
+      joined: false,
+      inviter: "",
       offer: "",
-      early: [],
-      outbox: [],
+      lastInvite: "",
       ringTimer: undefined,
       keepTimer: undefined,
-      netTimer: undefined,
-      lastBytes: 0,
-      invited: false,
+      capture: null,
+      seq: 0,
     };
+  }
+
+  /** Somebody who is in this call as far as I know (a person I am told of, or who says `join`). Null when I would not take them (not my contact, no room). */
+  function know(c: Current, userId: string): Member | null {
+    const have = c.members.get(userId);
+    if (have) return have;
+    if (!userId || userId === d.myId() || !d.isContact(userId) || c.members.size >= CALL_MAX_PEOPLE - 1) return null;
+    const m = newMember(userId, "waiting");
+    c.members.set(userId, m);
+    return m;
+  }
+
+  /**
+   * Rings one person: makes the peer and its offer and sends the invite (with the names of the others in the call, so that they connect to them once they
+   * answer). "sent", "stale" (the call or the person was gone meanwhile: nothing was sent) or "unreachable" (the socket is not open). Throws when the
+   * offer could not be made.
+   */
+  async function inviteMember(c: Current, m: Member): Promise<"sent" | "stale" | "unreachable"> {
+    if (!c.mic) return "stale";
+    const peer = d.makePeer(c.ice, c.mic, events(c, m), true);
+    m.peer = peer;
+    watchNet(c, m);
+    const others = [...c.members.keys()].filter((k) => k !== m.userId);
+    const offer = await peer.offer();
+    if (cur !== c || c.members.get(m.userId) !== m) return "stale";
+    if (!sendTo(c, m.userId, "invite", offer, others.length ? { with: others } : {})) return "unreachable";
+    c.lastInvite = m.userId;
+    if (c.view.phase === "calling") d.ringback(true);
+    flushOutbox(c, m);
+    m.ringTimer = setTimeout(() => {
+      if (cur !== c || m.state !== "ringing") return;
+      sendTo(c, m.userId, "end");
+      dropMember(c, m, "noanswer");
+    }, RING_MS);
+    return "sent";
+  }
+
+  /** Both of us are in the call and there is no connection yet: the one with the smaller user id offers (no ring), the other waits for it. */
+  function maybeConnect(c: Current, m: Member): void {
+    if (cur !== c || !c.joined || !m.joined || m.peer || m.state !== "waiting") return;
+    const me = d.myId();
+    if (!me || me > m.userId || !c.mic) return;
+    m.state = "connecting";
+    armConnect(c, m);
+    const peer = (m.peer = d.makePeer(c.ice, c.mic, events(c, m), true));
+    watchNet(c, m);
+    show();
+    peer
+      .offer()
+      .then((offer) => {
+        if (cur !== c || c.members.get(m.userId) !== m) return;
+        sendTo(c, m.userId, "offer", offer);
+        flushOutbox(c, m);
+      })
+      .catch(() => m.relay || failPair(c, m));
   }
 
   const api = {
@@ -226,26 +501,40 @@ export function createCallFlow(d: CallDeps) {
     /** Starts a call to a contact. Resolves when the invite is out (or the call has failed and says so). */
     async start(userId: string): Promise<void> {
       if (cur) return;
+      d.relay?.prime();
       const c = (cur = newCurrent(userId, "out", d.newId()));
+      c.joined = true;
+      const m = newMember(userId, "ringing", { invited: true, joined: false });
+      c.members.set(userId, m);
       show();
       const got = await prepare(c);
       if (!got) return;
       try {
-        c.peer = d.makePeer(got.ice, got.mic, events(c));
-        watchNet(c);
-        const offer = await c.peer.offer();
-        if (cur !== c) return;
-        if (!send({ id: c.view.id, to: userId, op: "invite", data: offer })) return finish("unreachable");
-        c.invited = true;
-        d.ringback(true);
-        flushOutbox(c);
-        c.ringTimer = setTimeout(() => {
-          if (cur !== c || c.view.phase !== "calling") return;
-          send({ id: c.view.id, to: userId, op: "end" });
-          finish("no_answer", { record: "noanswer" });
-        }, RING_MS);
+        const sent = await inviteMember(c, m);
+        if (sent === "unreachable") finish("unreachable");
       } catch {
         if (cur === c) finish("failed");
+      }
+    },
+
+    /** Rings one more contact into the call I am in (only while there is room: four people at most). The server refuses it to anybody who may not call. */
+    async add(userId: string): Promise<void> {
+      const c = cur;
+      if (!c || !c.joined || !c.mic || c.view.phase === "ringing" || c.view.phase === "ended") return;
+      if (c.members.has(userId) || c.members.size >= CALL_MAX_PEOPLE - 1 || userId === d.myId() || !d.isContact(userId)) return;
+      const m = newMember(userId, "ringing", { invited: true });
+      c.members.set(userId, m);
+      show();
+      const quiet = () => {
+        if (cur !== c || c.members.get(userId) !== m) return;
+        c.members.delete(userId);
+        teardown(m);
+        show();
+      };
+      try {
+        if ((await inviteMember(c, m)) === "unreachable") quiet();
+      } catch {
+        quiet();
       }
     },
 
@@ -253,51 +542,64 @@ export function createCallFlow(d: CallDeps) {
     async answer(): Promise<void> {
       const c = cur;
       if (!c || c.view.dir !== "in" || c.view.phase !== "ringing") return;
+      const inviter = c.members.get(c.inviter);
+      if (!inviter) return;
+      d.relay?.prime();
       clearTimeout(c.ringTimer);
       d.ring(false);
       patchView({ phase: "connecting" });
       const got = await prepare(c);
       if (!got) {
         // The microphone failed after answering: the call ends (the person did answer, so this tells the caller nothing new).
-        send({ id: c.view.id, to: c.view.userId, op: "end" });
+        sendTo(c, inviter.userId, "end");
         return;
       }
       try {
-        c.peer = d.makePeer(got.ice, got.mic, events(c));
-        watchNet(c);
-        const answer = await c.peer.accept(c.offer);
+        inviter.state = "connecting";
+        armConnect(c, inviter);
+        const peer = (inviter.peer = d.makePeer(got.ice, got.mic, events(c, inviter), false));
+        watchNet(c, inviter);
+        const answer = await peer.accept(c.offer);
         if (cur !== c) return;
-        send({ id: c.view.id, to: c.view.userId, op: "answer", data: answer });
-        flushOutbox(c);
-        for (const json of c.early.splice(0)) await c.peer.addCandidate(json);
+        sendTo(c, inviter.userId, "answer", answer);
+        flushOutbox(c, inviter);
+        for (const json of inviter.early.splice(0)) await peer.addCandidate(json);
+        // Now I am in: the others in the call (told of by the invite, or who spoke up while I decided) hear it, and the pairs are made.
+        c.joined = true;
+        for (const m of [...c.members.values()]) {
+          if (m === inviter) continue;
+          sendTo(c, m.userId, "join");
+          m.told = true;
+          maybeConnect(c, m);
+        }
       } catch {
         if (cur === c) {
-          send({ id: c.view.id, to: c.view.userId, op: "end" });
+          sendTo(c, inviter.userId, "end");
           finish("failed");
         }
       }
     },
 
-    /** The callee refuses: the caller is told at once (their call ends), the ring stops and the screen clears. */
+    /** The callee refuses: the caller is told at once (that ring ends), the ring stops and the screen clears. */
     decline(): void {
       const c = cur;
       if (!c || c.view.dir !== "in" || c.view.phase !== "ringing") return;
-      send({ id: c.view.id, to: c.view.userId, op: "decline" });
+      sendTo(c, c.inviter, "decline");
       finish();
     },
 
-    /** Hang up, or cancel a call that is still ringing. */
+    /** Hang up, or cancel a call that is still ringing: everybody I am in touch with is told. */
     hangUp(): void {
       const c = cur;
       if (!c) return;
       if (c.view.phase === "ended") return;
-      send({ id: c.view.id, to: c.view.userId, op: "end" });
+      for (const m of c.members.values()) if (m.invited || m.joined || m.told || m.peer) sendTo(c, m.userId, "end");
       finish(undefined, { record: "cancelled" });
     },
 
     setMuted(muted: boolean): void {
       if (!cur) return;
-      cur.peer?.setMuted(muted);
+      for (const m of cur.members.values()) m.peer?.setMuted(muted);
       for (const t of cur.mic?.getAudioTracks() ?? []) t.enabled = !muted;
       patchView({ muted });
     },
@@ -306,6 +608,28 @@ export function createCallFlow(d: CallDeps) {
     reset(): void {
       finish(undefined, { silent: true });
       clearTimeout(endedTimer);
+    },
+
+    /** The chat socket is up again: it is a new connection, so everybody who sends to me over the server needs a new ticket for it. */
+    socketOpened(): void {
+      const c = cur;
+      if (!c) return;
+      for (const m of c.members.values()) sendRelay(c, m);
+    },
+
+    /** An `a` frame: a piece of somebody's voice that came over the server. */
+    onAudio(f: Frame): void {
+      const c = cur;
+      if (!c || f.c !== c.view.id || typeof f.from !== "string" || typeof f.d !== "string") return;
+      const m = c.members.get(f.from);
+      const relay = m?.relay;
+      if (!m || !relay) return;
+      const seq = Number(f.s) || 0;
+      if (seq <= relay.seq && relay.seq - seq < 20) return; // late or twice: what came after it is already playing
+      relay.seq = seq;
+      relay.heardAt = d.now();
+      relay.player.push(f.d);
+      if (m.state !== "connected") connected(c, m);
     },
 
     /** A `call` frame from the server. */
@@ -327,14 +651,18 @@ export function createCallFlow(d: CallDeps) {
         if (cur) {
           const mine = cur;
           const me = d.myId();
-          const crossing = mine.view.dir === "out" && mine.view.phase === "calling" && mine.view.userId === from && mine.view.id !== id;
+          const only = mine.members.size === 1 ? [...mine.members.keys()][0] : "";
+          const crossing = mine.view.dir === "out" && mine.view.phase === "calling" && only === from && mine.view.id !== id;
           if (!crossing || !me || me < from) return;
           finish(undefined, { silent: true });
           crossed = true;
         }
         const c = (cur = newCurrent(from, "in", id));
+        c.inviter = from;
         c.offer = data;
-        c.outbox = []; // candidates made while answering wait until the answer is out
+        c.members.set(from, newMember(from, "waiting", { joined: true })); // their candidates for me wait until my answer is out (the outbox)
+        // The others who are in the call: after answering I connect to each of them.
+        if (Array.isArray(f.with)) for (const w of f.with) if (typeof w === "string" && w !== from) know(c, w);
         show();
         if (crossed) {
           void api.answer();
@@ -351,34 +679,104 @@ export function createCallFlow(d: CallDeps) {
 
       const c = cur;
       if (!c || c.view.id !== id) return;
-      if (from && from !== c.view.userId) return;
 
       if (op === "failed") {
-        // The server did not relay my invite (or a later frame): only the invite's refusal ends the call.
-        if (c.view.dir === "out" && c.view.phase === "calling") finish(FAILED[String(f.reason ?? "")] ?? "failed", { silent: true });
-      } else if (op === "answer") {
-        if (c.view.dir === "out" && c.view.phase === "calling" && c.peer && data) {
-          clearTimeout(c.ringTimer);
-          d.ringback(false); // somebody answered: the tone stops
-          patchView({ phase: "connecting" });
-          c.peer.setAnswer(data).catch(() => {
-            if (cur === c) {
-              send({ id: c.view.id, to: c.view.userId, op: "end" });
-              finish("failed");
+        // The server did not relay my invite (or a later frame): only the refusal of an invite that nobody has answered is taken. It does not say whom the
+        // invite went to; it is the last one I sent.
+        if (f.reason === "limit") return; // the month's relay allowance is used up: it says nothing about an invite
+        const m = c.members.get(c.lastInvite);
+        if (m && m.invited && m.state === "ringing") dropMember(c, m, "refused", FAILED[String(f.reason ?? "")] ?? "failed");
+        return;
+      }
+      if (!from) return;
+
+      if (op === "join") {
+        // "I am in the call." A person I do not know yet is taken in when they are my contact and there is room.
+        const m = know(c, from);
+        if (!m || (m.invited && m.state === "ringing")) return;
+        m.joined = true;
+        if (c.joined && !m.told) {
+          sendTo(c, from, "join"); // they may not have heard that I am in
+          m.told = true;
+        }
+        maybeConnect(c, m);
+        return;
+      }
+
+      const m = c.members.get(from);
+      if (!m) return;
+
+      if (op === "relay") {
+        // They send to me over the server, or want to: do the same, and keep the ticket for their socket.
+        const ticket = typeof f.k === "string" ? f.k : "";
+        if (!ticket || !c.joined || m.state === "ringing") return;
+        const had = m.relay;
+        m.joined = true;
+        if (!switchToRelay(c, m) || !m.relay) return;
+        const fresh = m.relay.ticket !== ticket;
+        m.relay.ticket = ticket;
+        if (had && d.now() - m.relay.sentAt > RELAY_ECHO_MS) sendRelay(c, m);
+        startCapture(c);
+        if (fresh) c.capture?.force();
+        return;
+      }
+
+      if (op === "answer") {
+        if (m.state === "ringing" && m.invited) {
+          clearTimeout(m.ringTimer);
+          m.joined = true;
+          m.state = "connecting";
+          armConnect(c, m);
+          if (c.view.phase === "calling") {
+            d.ringback(false); // somebody answered: the tone stops
+            patchView({ phase: "connecting" });
+          } else show();
+        }
+        if (m.peer && data)
+          m.peer.setAnswer(data).catch(() => {
+            if (cur === c && c.members.get(m.userId) === m && !m.relay) {
+              sendTo(c, m.userId, "end");
+              dropMember(c, m, "failed");
             }
           });
+      } else if (op === "offer") {
+        // A connection between two people who are both in the call (or a restart of a lost path): answer it. Before I am in, there is nothing to answer.
+        if (!c.joined || !data) return;
+        m.joined = true;
+        if (m.peer) {
+          const peer = m.peer;
+          peer
+            .accept(data)
+            .then((answer) => cur === c && c.members.get(m.userId) === m && sendTo(c, m.userId, "answer", answer))
+            .catch(() => {});
+          return;
         }
+        if (m.state !== "waiting" || !c.mic) return;
+        m.state = "connecting";
+        armConnect(c, m);
+        const peer = (m.peer = d.makePeer(c.ice, c.mic, events(c, m), false));
+        watchNet(c, m);
+        show();
+        peer
+          .accept(data)
+          .then(async (answer) => {
+            if (cur !== c || c.members.get(m.userId) !== m) return;
+            sendTo(c, m.userId, "answer", answer);
+            flushOutbox(c, m);
+            for (const json of m.early.splice(0)) await peer.addCandidate(json);
+          })
+          .catch(() => m.relay || failPair(c, m));
       } else if (op === "ice") {
         if (!data) return;
-        if (c.peer) void c.peer.addCandidate(data);
-        else c.early.push(data);
+        if (m.peer) void m.peer.addCandidate(data);
+        else m.early.push(data);
       } else if (op === "decline") {
-        // The callee refused while it rang: my call ends now and the record says it was declined.
-        if (c.view.dir === "out" && c.view.phase === "calling") finish("declined", { record: "declined" });
+        // The callee refused while it rang: that ring ends now and the record says it was declined.
+        if (m.invited && m.state === "ringing") dropMember(c, m, "declined");
       } else if (op === "end") {
-        // An `end` before I answered (or before the audio came up for the caller) is a call that was not taken up.
-        const unanswered = c.view.dir === "out" && c.view.phase === "calling";
-        finish(c.view.phase === "ringing" ? "missed" : unanswered ? "no_answer" : "ended", unanswered ? { record: "noanswer" } : {});
+        if (m.state === "ringing" && m.invited) dropMember(c, m, "noanswer"); // an `end` before they answered is a call that was not taken up
+        else if (c.view.dir === "in" && c.view.phase === "ringing" && from === c.inviter) finish("missed"); // they gave up while I was deciding
+        else dropMember(c, m, "ended");
       }
     },
   };

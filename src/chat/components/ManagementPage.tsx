@@ -106,6 +106,8 @@ interface Status {
   /** Read and write cost per route; absent from an older server. */
   readCost?: { route: string; calls: number; units: number }[];
   writeCost?: { route: string; calls: number; units: number }[];
+  /** Tickets of the call audio relay given this calendar month, and the cap (past it, calls with no direct path fail). */
+  relayTickets?: { used: number; limit: number };
   statsWriteFailures?: number;
   /** When the figures start counting (ms): the first thing recorded, or the last reset. */
   countersFrom?: number;
@@ -1107,6 +1109,7 @@ function StatusView({ go }: { go: (v: View) => void }) {
           <Group footer={[since, s.statsWriteFailures ? a.manage.statsNote(s.statsWriteFailures) : ""].filter(Boolean).join(" ") || undefined}>
             <Row title={a.manage.recentErrors} value={s.recentErrors.length} chevron onClick={() => go({ k: "statusRejected" })} />
             <Row title={a.manage.readCost} value={sumUnits(s.readCost)} chevron onClick={() => go({ k: "statusReads" })} />
+            {s.relayTickets && <Row title={a.manage.relayTickets} value={`${s.relayTickets.used} / ${s.relayTickets.limit}`} />}
             <Row title={a.manage.writeCost} value={sumUnits(s.writeCost)} chevron onClick={() => go({ k: "statusWrites" })} />
           </Group>
           <Group>

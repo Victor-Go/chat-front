@@ -67,10 +67,24 @@ export type CallReason =
   | "mic_failed"
   | "unsupported";
 
-/** The call on screen. Only what the screen needs; the peer connection and the microphone live in callFlow.ts. One call at a time. */
+/** A call has at most this many people, me included: every two of them have their own peer connection (a mesh), so the load grows with the square. */
+export const CALL_MAX_PEOPLE = 4;
+
+/** One of the other people in a call. */
+export interface CallMember {
+  userId: string;
+  /** ringing: not in the call yet; connecting: in it, the audio path is being made; connected: audio flows; failed: the path to this person could not be made. */
+  state: "ringing" | "connecting" | "connected" | "failed";
+  /** This person's audio, played by the call screen. */
+  stream: MediaStream | null;
+  /** How the media path to this person is doing, refreshed every couple of seconds (shown small, to tell a silent call from a broken one). */
+  net?: { conn: string; ice: string; path: "direct" | "relay" | "none"; flowing: boolean };
+}
+
+/** The call on screen. Only what the screen needs; the peer connections and the microphone live in callFlow.ts. One call at a time. */
 export interface CallView {
   id: string;
-  /** The other person. */
+  /** The person who called me, or (when I called) the first person I called. The others are in `members`. */
   userId: string;
   dir: "out" | "in";
   /** calling: ringing at the other end; ringing: someone is calling me; connecting: answered, the audio path is being made; ended: shows `reason` for a moment. */
@@ -79,10 +93,8 @@ export interface CallView {
   /** Device time when the audio came up, for the timer. */
   startedAt: number | null;
   reason?: CallReason;
-  /** The other person's audio, played by the call screen. */
-  remote: MediaStream | null;
-  /** How the media path is doing, refreshed every couple of seconds while connecting or in the call (shown small, to tell a silent call from a broken one). */
-  net?: { conn: string; ice: string; path: "direct" | "relay" | "none"; flowing: boolean };
+  /** The other people in the call (at most three), in the order they were added. */
+  members: CallMember[];
 }
 
 /**

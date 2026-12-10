@@ -10,6 +10,7 @@ import { newMasterKey, openRecord, sealRecord, unwrapMasterKey, wrapMasterKey } 
 import { Api, ApiError } from "./net/api";
 import { CallPeer, callsSupported, openMicrophone, type IceServer } from "./net/call";
 import { createCallFlow } from "./callFlow";
+import { relayAudio } from "./net/relayAudio";
 import { downloadBytes, uploadBytes, type UploadTarget } from "./net/blob";
 import { getPreferredWs } from "./net/preferred";
 import { ChatSocket, type Frame } from "./net/socket";
@@ -248,6 +249,7 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
         if (socket === "open") {
           if (!firstOpen) patch({ awsTick: useChat.getState().awsTick + 1 }); // a push may have been missed while the socket was down
           void resync(!firstOpen);
+          callFlow.socketOpened();
           firstOpen = false;
         }
       },
@@ -1505,6 +1507,8 @@ export async function onFrame(f: Frame): Promise<void> {
       addMessage(conv, { ...m, status: "failed" });
     }
     if (f.code === "monthly_limit") void refreshUsage();
+  } else if (f.t === "a") {
+    callFlow.onAudio(f);
   } else if (f.t === "call") {
     callFlow.onFrame(f);
   } else if (f.t === "notice") {
@@ -1541,11 +1545,28 @@ function notifyCall(userId: string): void {
   }
 }
 
+/** Does the server forward audio for pairs with no direct path? (It says so with the ICE servers.) */
+let serverRelays = false;
+/** After a change of network the socket may be dead without knowing it: during a call it is asked, and replaced only if it does not answer. */
+function refreshSocket(): void {
+  if (callFlow.busy()) s.ws?.check();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("online", refreshSocket);
+  (navigator as { connection?: EventTarget }).connection?.addEventListener?.("change", refreshSocket);
+}
+
 const callFlow = createCallFlow({
   send: (frame) => s.ws?.send(frame) ?? false,
-  iceServers: async () => (await api().get<{ iceServers: IceServer[] }>("/calls/ice")).iceServers,
+  iceServers: async () => {
+    const r = await api().get<{ iceServers: IceServer[]; relay?: boolean }>("/calls/ice");
+    serverRelays = r.relay === true;
+    return r.iceServers;
+  },
+  relay: Object.assign(Object.create(relayAudio) as typeof relayAudio, { offered: () => serverRelays }),
+  pathLost: refreshSocket,
   microphone: openMicrophone,
-  makePeer: (ice, mic, ev) => new CallPeer(ice, mic, ev),
+  makePeer: (ice, mic, ev, offerer) => new CallPeer(ice, mic, ev, offerer),
   show: (call) => patch({ call }),
   touch,
   ring: (on) => (on ? startRinging() : stopRinging()),
@@ -1567,6 +1588,8 @@ const callFlow = createCallFlow({
 export function startCall(userId: string): Promise<void> {
   return useChat.getState().account.canCall ? callFlow.start(userId) : Promise.resolve();
 }
+/** Rings one more contact into the call I am in (four people at most; the server refuses it to anybody who may not call). */
+export const addToCall = (userId: string): Promise<void> => (useChat.getState().account.canCall ? callFlow.add(userId) : Promise.resolve());
 export const answerCall = (): Promise<void> => callFlow.answer();
 export const declineCall = (): void => callFlow.decline();
 export const hangUpCall = (): void => callFlow.hangUp();
