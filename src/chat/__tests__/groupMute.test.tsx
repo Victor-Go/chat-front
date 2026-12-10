@@ -4,13 +4,15 @@ import { Conversation } from "../components/Conversation";
 import { ContactInfo } from "../components/ContactInfo";
 import { GroupInfo } from "../components/GroupInfo";
 import { setLang } from "../lang";
+import { canDelete, deletionOff } from "../selection";
 import { initialState, useChat, type Group } from "../store";
 
 const muteGroup = vi.hoisted(() => vi.fn(async (_gid: string, _muted: boolean, _userId?: string) => {}));
 const takeOverGroup = vi.hoisted(() => vi.fn(async (_gid: string) => {}));
 const inviteToGroup = vi.hoisted(() => vi.fn());
+const setMemberDelete = vi.hoisted(() => vi.fn(async (_gid: string, _allowed: boolean) => {}));
 const kickMember = vi.hoisted(() => vi.fn(async (_gid: string, _userId: string) => {}));
-vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), muteGroup, takeOverGroup, inviteToGroup, kickMember }));
+vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), muteGroup, takeOverGroup, inviteToGroup, kickMember, setMemberDelete }));
 
 const GID = "g1";
 const group = (over: Partial<Group> = {}): Group => ({
@@ -41,6 +43,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("who may delete messages", () => {
+  it("the owner and a moderating administrator switch it; an ordinary member sees no switch", () => {
+    as("owner", "admin", []);
+    const first = render(<GroupInfo group={group()} onClose={() => {}} />);
+    fireEvent.click(screen.getByText("禁止成员删除"));
+    expect(setMemberDelete).toHaveBeenCalledWith(GID, false);
+    first.unmount();
+    as("adm", "admin", ["groups.delete_messages"]);
+    const second = render(<GroupInfo group={group({ memberDelete: false })} onClose={() => {}} />);
+    fireEvent.click(screen.getByText("允许成员删除"));
+    expect(setMemberDelete).toHaveBeenCalledWith(GID, true);
+    second.unmount();
+    as("kay", "user", []);
+    render(<GroupInfo group={group({ memberDelete: false })} onClose={() => {}} />);
+    expect(screen.queryByText("允许成员删除")).toBeNull();
+  });
+
+  it("while it is off a member can pick none of their own messages; the owner and administrators still can", () => {
+    const mine = { mine: true, seq: 1, deleted: false, status: "sent" as const };
+    const off = group({ memberDelete: false });
+    expect(canDelete(mine, false, deletionOff(off, { userId: "kay", role: "user" }))).toBe(false);
+    expect(canDelete(mine, false, deletionOff(off, { userId: "owner", role: "user" }))).toBe(true);
+    expect(canDelete(mine, false, deletionOff(off, { userId: "adm", role: "admin" }))).toBe(true);
+    expect(canDelete(mine, false, deletionOff(group(), { userId: "kay", role: "user" }))).toBe(true);
+  });
 });
 
 describe("muting from the group panel", () => {

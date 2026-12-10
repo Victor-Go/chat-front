@@ -24,7 +24,7 @@ import { stripControls } from "./text";
 import { canonicalHandle, cleanNick, NOTE_MAX } from "./validation";
 import { compressImage, sniffFormat } from "./image";
 import { fitsServer } from "./voice";
-import { canDelete, moderatesGroup, planDeleteBatches } from "./selection";
+import { canDelete, deletionOff, moderatesGroup, planDeleteBatches } from "./selection";
 import { playVoice, stopVoice, stopVoiceIf } from "./voicePlayer";
 import { Cancelled, cancelWork, solveInWorkers } from "./workers/client";
 import type { Challenge } from "./workers/solve";
@@ -1079,8 +1079,9 @@ export interface DeleteOutcome {
 export async function deleteMessages(conv: string, seqs: readonly number[]): Promise<DeleteOutcome> {
   const bySeq = new Map((useChat.getState().messages[conv] ?? []).map((m) => [m.seq, m]));
   const st = useChat.getState();
-  const moderator = !!st.me && moderatesGroup(st.groups.find((g) => g.id === conv), st.me.userId, st.permissions);
-  const picked = seqs.map((n) => bySeq.get(n)).filter((m): m is Msg => m !== undefined && canDelete(m, moderator));
+  const group = st.groups.find((g) => g.id === conv);
+  const moderator = !!st.me && moderatesGroup(group, st.me.userId, st.permissions);
+  const picked = seqs.map((n) => bySeq.get(n)).filter((m): m is Msg => m !== undefined && canDelete(m, moderator, deletionOff(group, st.me)));
   const deleted: number[] = [];
   for (const b of planDeleteBatches(picked)) {
     try {
@@ -1752,6 +1753,11 @@ export async function transferGroup(gid: string, userId: string): Promise<void> 
 /** Mutes (or unmutes) one member, or the whole group when `userId` is left out. The owner and administrators can never be muted. */
 export async function muteGroup(gid: string, muted: boolean, userId?: string): Promise<void> {
   await api().post(`/groups/${gid}/mute`, userId ? { muted, userId } : { muted });
+  await refreshGroups();
+}
+/** Whether ordinary members may delete their own messages in the group. */
+export async function setMemberDelete(gid: string, allowed: boolean): Promise<void> {
+  await api().post(`/groups/${gid}/member-delete`, { allowed });
   await refreshGroups();
 }
 /** An administrator who is a member makes themselves the owner. Nothing is re-keyed: a member already holds the current key. */

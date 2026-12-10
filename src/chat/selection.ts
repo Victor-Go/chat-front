@@ -9,12 +9,16 @@ export const DELETE_MAX_VOICE = 20;
  * Any message of my official conversation can be deleted: it is all addressed to me. In a group the owner and an administrator with
  * `groups.delete_messages` (`moderator`) may delete anybody's.
  */
-export const canDelete = (m: Pick<Msg, "mine" | "seq" | "deleted" | "status"> & { kind?: string }, moderator = false): boolean =>
-  (m.mine || m.kind !== undefined || moderator) && m.seq > 0 && !m.deleted && m.status === "sent";
+export const canDelete = (m: Pick<Msg, "mine" | "seq" | "deleted" | "status"> & { kind?: string }, moderator = false, off = false): boolean =>
+  !off && (m.mine || m.kind !== undefined || moderator) && m.seq > 0 && !m.deleted && m.status === "sent";
 
 /** Whether the person moderates this group: its owner, or an administrator whose permissions include `groups.delete_messages`. */
 export const moderatesGroup = (group: { ownerId: string } | undefined, meId: string, permissions: readonly string[]): boolean =>
   !!group && (group.ownerId === meId || permissions.includes("groups.delete_messages"));
+
+/** Whether this group forbids me to delete at all: members may not, and I am neither its owner nor an administrator. */
+export const deletionOff = (group: { ownerId: string; memberDelete?: boolean } | undefined, me: { userId: string; role: string } | null): boolean =>
+  !!group && !!me && group.memberDelete === false && group.ownerId !== me.userId && me.role !== "admin";
 
 export interface DeleteBatch {
   seqs: number[];
