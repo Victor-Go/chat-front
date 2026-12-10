@@ -77,7 +77,9 @@ export const CONNECT_MS = 30_000;
 export const RELAY_AFTER_MS = 6000;
 /** While nothing is heard over the server, `relay` is sent again: after this long, then twice as long each time, up to `RELAY_RETRY_MAX_MS`. */
 export const RELAY_RETRY_MS = 5000;
-export const RELAY_RETRY_MAX_MS = 40_000;
+export const RELAY_RETRY_MAX_MS = 20_000;
+/** The microphone's pieces come at least every 3 s (a silence has its heartbeat): this long without one and the capture is started again. */
+export const CAPTURE_STALE_MS = 8000;
 /** A quiet person is still heard every 3 s (the heartbeat): this long without a piece means the way is broken. */
 export const RELAY_STALE_MS = 8000;
 /** A ticket lasts 10 minutes: a new one is given this often. */
@@ -153,6 +155,9 @@ interface Current {
   /** The microphone cut into pieces, while any pair relays. */
   capture: ReturnType<RelayAudio["capture"]> | null;
   seq: number;
+  /** When the capture last gave a piece (or was started), and whether the microphone is being opened again. */
+  chunkAt: number;
+  reopening: boolean;
   /** Who started the call. */
   host: string;
   /** People the host took out: nothing is taken from them until the host lets them back. */
@@ -344,20 +349,52 @@ export function createCallFlow(d: CallDeps) {
     } else show();
   }
 
-  function sendRelay(c: Current, m: Member): void {
+  /** `again`: I hear nothing from them, so they should look at their microphone and their connection, not only take my new ticket. */
+  function sendRelay(c: Current, m: Member, again = false): void {
     if (!m.relay) return;
     m.relay.sentAt = d.now();
-    sendTo(c, m.userId, "relay");
+    sendTo(c, m.userId, "relay", again ? "again" : undefined);
   }
 
   /** The pieces of my voice go to everybody who relays and has given me a ticket, in one frame. */
   function startCapture(c: Current): void {
     if (c.capture || !c.mic || !d.relay) return;
+    c.chunkAt = d.now();
     c.capture = d.relay.capture(c.mic, (data) => {
       if (cur !== c) return;
+      c.chunkAt = d.now();
       const k = [...c.members.values()].map((m) => m.relay?.ticket).filter(Boolean);
       if (k.length) d.send({ t: "a", k, c: c.view.id, s: ++c.seq, d: data });
     });
+  }
+
+  /**
+   * Starts the capture afresh: a phone that was put away or took another call can leave it dead without saying so. A microphone that the system
+   * has taken away is asked for again.
+   */
+  function restartCapture(c: Current): void {
+    if (cur !== c || !c.capture || c.reopening) return;
+    c.capture.stop();
+    c.capture = null;
+    const again = () => {
+      startCapture(c);
+      (c.capture as ReturnType<RelayAudio["capture"]> | null)?.force();
+    };
+    const tracks = c.mic?.getAudioTracks() ?? [];
+    if (!tracks.length || !tracks.every((t) => t.readyState === "ended")) return again();
+    c.reopening = true;
+    d.microphone()
+      .then((mic) => {
+        if (cur !== c) return mic.getTracks().forEach((t) => t.stop());
+        for (const t of mic.getAudioTracks()) t.enabled = !c.view.muted;
+        c.mic = mic;
+        c.reopening = false;
+        again();
+      })
+      .catch(() => {
+        c.reopening = false;
+        if (cur === c) again(); // asked again when this one stays silent
+      });
   }
 
   /** Sends this pair's audio over the server from now on. False when that is not possible (then the pair goes on, or fails, as before). */
@@ -384,6 +421,7 @@ export function createCallFlow(d: CallDeps) {
     relay.timer = setInterval(() => {
       if (cur !== c || m.relay !== relay) return;
       d.relay?.resume?.();
+      if (c.capture && (d.now() - c.chunkAt >= CAPTURE_STALE_MS || c.mic?.getAudioTracks().some((t) => t.readyState === "ended"))) restartCapture(c);
       // Nothing from them: a new ticket for them, and a look at my own socket (with the direct connection closed, nothing else would notice that
       // it is dead, after a change of network for one).
       const broken = relay.heardAt === null || stale();
@@ -392,7 +430,7 @@ export function createCallFlow(d: CallDeps) {
           relay.tries++;
           d.pathLost?.();
         }
-        sendRelay(c, m);
+        sendRelay(c, m, broken && relay.ticket !== "");
       }
       // A probe over the same way the voice takes: "?<my time>", which their page sends straight back as "!<my time>".
       if (relay.ticket && d.now() - m.delayAt >= DELAY_EVERY_MS) {
@@ -495,6 +533,8 @@ export function createCallFlow(d: CallDeps) {
       keepTimer: undefined,
       capture: null,
       seq: 0,
+      chunkAt: 0,
+      reopening: false,
       host: "",
       removed: new Set(),
     };
@@ -833,6 +873,12 @@ export function createCallFlow(d: CallDeps) {
         if (!switchToRelay(c, m) || !m.relay) return;
         const fresh = m.relay.ticket !== ticket;
         m.relay.ticket = ticket;
+        // They hear nothing from me: whatever of mine stopped, start it again, and see that my connection is alive.
+        if (data === "again" && had) {
+          if (d.now() - c.chunkAt >= RELAY_ECHO_MS) restartCapture(c);
+          else c.capture?.force();
+          d.pathLost?.();
+        }
         if (had && d.now() - m.relay.sentAt > RELAY_ECHO_MS) sendRelay(c, m);
         startCapture(c);
         if (fresh) c.capture?.force();
