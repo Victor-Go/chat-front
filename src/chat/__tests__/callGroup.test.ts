@@ -321,3 +321,50 @@ describe("a path that is restarted", () => {
     expect(t.last()).toMatchObject({ phase: "active" });
   });
 });
+
+describe("the host", () => {
+  async function withBobAndCarol() {
+    const t = await inCallWithBob();
+    await t.flow.add("carol");
+    t.flow.onFrame(t.frame("answer", "carol", { data: "ANS" }));
+    t.peers[1].ev.onConnected();
+    t.sent.length = 0;
+    return t;
+  }
+
+  it("takes one person out and goes on with the others, taking nothing more from the one removed", async () => {
+    const t = await withBobAndCarol();
+    expect(t.last()?.host).toBe(true);
+    t.flow.remove("carol");
+    expect(ops(t)).toEqual(["remove:bob", "remove:carol", "end:carol"]);
+    expect(t.sent[0].data).toBe("carol");
+    t.flow.onFrame(t.frame("join", "carol"));
+    expect(Object.keys(t.states())).toEqual(["bob"]);
+    t.sent.length = 0;
+    await t.flow.add("carol");
+    expect(ops(t)).toEqual(["remove:bob", "invite:carol"]);
+    expect(t.sent[0].data).toBe("+carol");
+  });
+
+  it("ends the call for everybody", async () => {
+    const t = await withBobAndCarol();
+    t.flow.endForAll();
+    expect(ops(t)).toEqual(["remove:bob", "remove:carol", "end:bob", "end:carol"]);
+    expect(t.flow.busy()).toBe(false);
+  });
+
+  it("is the only one obeyed", async () => {
+    const t = setup("bob");
+    t.flow.onFrame(t.frame("invite", "alice", { data: JSON.stringify({ type: "offer", sdp: "x", host: "alice" }), with: ["carol"] }));
+    await t.flow.answer();
+    expect(t.last()?.host).toBeUndefined();
+    t.flow.remove("carol");
+    t.flow.onFrame(t.frame("remove", "carol", { data: "*" }));
+    expect(t.flow.busy()).toBe(true);
+    t.flow.onFrame(t.frame("remove", "alice", { data: "carol" }));
+    expect(Object.keys(t.states())).toEqual(["alice"]);
+    t.flow.onFrame(t.frame("remove", "alice", { data: "bob" }));
+    expect(t.flow.busy()).toBe(false);
+    expect(t.last()?.reason).toBe("removed");
+  });
+});

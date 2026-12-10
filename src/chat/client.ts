@@ -1593,6 +1593,9 @@ export const addToCall = (userId: string): Promise<void> => (useChat.getState().
 export const answerCall = (): Promise<void> => callFlow.answer();
 export const declineCall = (): void => callFlow.decline();
 export const hangUpCall = (): void => callFlow.hangUp();
+/** Only the person who started the call: takes somebody out of it, or ends it for everybody. */
+export const removeFromCall = (userId: string): void => callFlow.remove(userId);
+export const endCallForAll = (): void => callFlow.endForAll();
 export const setCallMuted = (muted: boolean): void => callFlow.setMuted(muted);
 /** Is a call going on? The idle timer does not sign anybody out in the middle of one. */
 export const callInProgress = (): boolean => callFlow.busy();

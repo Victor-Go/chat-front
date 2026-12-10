@@ -65,7 +65,9 @@ export type CallReason =
   | "mic_denied"
   | "mic_missing"
   | "mic_failed"
-  | "unsupported";
+  | "unsupported"
+  | "removed"
+  | "host_ended";
 
 /** A call has at most this many people, me included: every two of them have their own peer connection (a mesh), so the load grows with the square. */
 export const CALL_MAX_PEOPLE = 4;
@@ -78,7 +80,7 @@ export interface CallMember {
   /** This person's audio, played by the call screen. */
   stream: MediaStream | null;
   /** How the media path to this person is doing, refreshed every couple of seconds (shown small, to tell a silent call from a broken one). */
-  net?: { conn: string; ice: string; path: "direct" | "relay" | "none"; flowing: boolean };
+  net?: { conn: string; ice: string; path: "direct" | "relay" | "none"; flowing: boolean; waiting?: boolean; delayMs?: number };
 }
 
 /** The call on screen. Only what the screen needs; the peer connections and the microphone live in callFlow.ts. One call at a time. */
@@ -95,6 +97,8 @@ export interface CallView {
   reason?: CallReason;
   /** The other people in the call (at most three), in the order they were added. */
   members: CallMember[];
+  /** I started this call: I can remove people from it and end it for everybody. */
+  host?: boolean;
 }
 
 /**

@@ -1,20 +1,22 @@
 /**
  * The audio of a call that has no direct path (protocol section 9b of the chat server, "When there is no direct path"): the microphone is cut into
- * quarter-second pieces that go over the chat's WebSocket, and the other person's pieces are played here. The call flow sends and receives the frames.
+ * pieces of 200 ms that go over the chat's WebSocket, and the other person's pieces are played here. The call flow sends and receives the frames.
  *
  * The codec is IMA ADPCM on 16 kHz mono (about 64 kbit/s): wideband speech, and simple enough to run in every browser (the live Opus encoder of
  * WebCodecs is missing from older ones, iOS Safari among them). Each piece carries its own starting state, so a lost one costs only itself.
  */
 
 export const RELAY_RATE = 16_000;
-/** The samples of one piece: 250 ms. Four frames a second for each person speaking, which the server's limit is set from. */
-export const CHUNK_SAMPLES = 4000;
+/** The samples of one piece: 200 ms. Five frames a second for each person speaking, which the server's limit is set from. */
+export const CHUNK_SAMPLES = 3200;
 /** A piece quieter than this (root mean square, full scale 1) is silence. */
 export const SILENCE_RMS = 0.006;
 /** How many pieces are still sent after the voice stops (so that word endings are not cut). */
-export const HANGOVER_CHUNKS = 3;
+export const HANGOVER_CHUNKS = 4;
 /** In a silence a piece still goes out this often: the other side can tell a quiet person from a lost one. */
-export const HEARTBEAT_CHUNKS = 12;
+export const HEARTBEAT_CHUNKS = 15;
+/** What a piece waits before it leaves: its own length and the capture buffer (ms). Part of the delay of a relayed voice. */
+export const CAPTURE_DELAY_MS = (CHUNK_SAMPLES / RELAY_RATE) * 1000 + 85;
 /** How long playback is held back to even out the network, and how far it may fall behind before it jumps forward (seconds). */
 export const PLAY_DELAY = 0.15;
 export const MAX_BACKLOG = 1;
@@ -141,6 +143,8 @@ export function createChunker(inputRate: number, onChunk: (data: string) => void
 export interface RelayPlayer {
   readonly stream: MediaStream | null;
   push(data: string): void;
+  /** How long the last piece had to wait before it was played (seconds). */
+  wait?(): number;
   close(): void;
 }
 
@@ -196,8 +200,10 @@ export const relayAudio: RelayAudio = {
     const out = ctx.createMediaStreamDestination();
     let next = 0;
     let closed = false;
+    let waited = 0;
     return {
       stream: out.stream,
+      wait: () => waited,
       push(data) {
         if (closed) return;
         const pcm = decodeAdpcm(fromBase64(data));
@@ -210,6 +216,7 @@ export const relayAudio: RelayAudio = {
         node.connect(out);
         // After a pause, or when too much has piled up, start again a little ahead of now.
         if (next < ctx.currentTime || next > ctx.currentTime + MAX_BACKLOG) next = ctx.currentTime + PLAY_DELAY;
+        waited = next - ctx.currentTime;
         node.start(next);
         next += buffer.duration;
       },

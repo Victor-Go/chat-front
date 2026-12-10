@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Lock, Mic, MicOff, Phone, PhoneOff, UserPlus } from "lucide-react";
 import { canChooseOutput, keepScreenAwake, listOutputs, onOutputsChange, sendOutputTo, type Output } from "../callDevice";
-import { addToCall, answerCall, declineCall, hangUpCall, setCallMuted } from "../client";
+import { addToCall, answerCall, declineCall, endCallForAll, hangUpCall, removeFromCall, setCallMuted } from "../client";
 import { CALL_MAX_PEOPLE, contactLabel, useChat, type CallMember } from "../store";
 import { useLang } from "../useChat";
 import { HoldToUnlock } from "./HoldToUnlock";
@@ -65,6 +65,8 @@ export function CallOverlay() {
   const live = call?.phase === "connecting" || call?.phase === "active";
   const [locked, setLocked] = useState(false);
   const [adding, setAdding] = useState(false);
+  // Removing and ending for all take two taps: the first one asks. "*" is the whole call.
+  const [asking, setAsking] = useState("");
   const [outputs, setOutputs] = useState<Output[]>([]);
   const [outputId, setOutputId] = useState("");
   useEffect(() => {
@@ -84,7 +86,10 @@ export function CallOverlay() {
     };
   }, [live]);
   useEffect(() => {
-    if (!call) setAdding(false);
+    if (!call) {
+      setAdding(false);
+      setAsking("");
+    }
   }, [call]);
   if (!call) return null;
 
@@ -100,6 +105,12 @@ export function CallOverlay() {
   const candidates = contacts.filter((c) => !c.deleted && !inCall.has(c.userId));
   const canAdd = canCall && (call.phase === "calling" || live) && members.length < CALL_MAX_PEOPLE - 1 && candidates.length > 0;
 
+  const hosting = call.host === true && group && (call.phase === "calling" || call.phase === "connecting" || call.phase === "active");
+  const twice = (key: string, act: () => void) => () => {
+    if (asking !== key) return setAsking(key);
+    setAsking("");
+    act();
+  };
   const status =
     call.phase === "ringing"
       ? a.call.incoming
@@ -113,8 +124,9 @@ export function CallOverlay() {
               ? a.call.reasons[call.reason]
               : "";
   const memberState = (m: CallMember): string => (m.state === "ringing" ? a.call.calling : m.state === "connecting" ? a.call.connecting : m.state === "failed" ? a.call.memberFailed : "");
-  const netText = (n: NonNullable<CallMember["net"]>): string =>
-    n.path === "none" ? `${a.call.pathNone} (${n.ice})` : `${n.path === "relay" ? a.call.pathRelay : a.call.pathDirect} · ${n.flowing ? a.call.hearing : a.call.silent}`;
+  const netText = (n: NonNullable<CallMember["net"]>): string => `${pathText(n)}${n.delayMs === undefined ? "" : ` · ${a.call.delay(n.delayMs)}`}`;
+  const pathText = (n: NonNullable<CallMember["net"]>): string =>
+    n.waiting ? a.call.relayWaiting : n.path === "none" ? `${a.call.pathNone} (${n.ice})` : `${n.path === "relay" ? a.call.pathRelay : a.call.pathDirect} · ${n.flowing ? a.call.hearing : a.call.silent}`;
 
   return createPortal(
     <div className="ch-call" role="dialog" aria-modal="false" aria-label={a.call.title} data-phase={call.phase}>
@@ -134,6 +146,11 @@ export function CallOverlay() {
               <Avatar userId={m.userId} size={44} />
               <span className="ch-call-person-name">{labelOf(m.userId)}</span>
               <span className="ch-call-person-state">{memberState(m)}</span>
+              {hosting && (
+                <button type="button" className="ch-call-person-remove" aria-label={`${a.call.remove} ${labelOf(m.userId)}`} onClick={twice(m.userId, () => removeFromCall(m.userId))}>
+                  {asking === m.userId ? a.call.confirm : a.call.remove}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -183,6 +200,11 @@ export function CallOverlay() {
             </button>
           ))}
         </div>
+      )}
+      {hosting && (
+        <button type="button" className="ch-call-endall" onClick={twice("*", endCallForAll)}>
+          {asking === "*" ? a.call.confirmEndAll : a.call.endAll}
+        </button>
       )}
       <div className="ch-call-actions">
         {call.phase === "ringing" && (

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RELAY_AFTER_MS, RELAY_RETRY_MS, createCallFlow, type CallDeps } from "../callFlow";
 import type { IceServer, Peer, PeerEvents } from "../net/call";
-import { CHUNK_SAMPLES, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
+import { CAPTURE_DELAY_MS, CHUNK_SAMPLES, HANGOVER_CHUNKS, HEARTBEAT_CHUNKS, createChunker, decodeAdpcm, encodeAdpcm, fromBase64 } from "../net/relayAudio";
 import type { Frame } from "../net/socket";
 import type { CallView } from "../store";
 
@@ -145,6 +145,21 @@ describe("falling back to the server", () => {
     expect(t.relays()).toBe(1);
   });
 
+  it("measures the delay with a probe the other side sends back", async () => {
+    const t = await answered();
+    t.flow.onFrame(t.frame("relay", { k: "TICKET" }));
+    await t.wait(1000);
+    const probe = t.sent.find((f) => f.t === "a" && String(f.d).startsWith("?"))!;
+    expect(probe.k).toEqual(["TICKET"]);
+    await t.wait(200);
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 0, d: `!${String(probe.d).slice(1)}` });
+    await t.wait(2000);
+    expect(t.views.at(-1)?.members[0].net?.delayMs).toBe(Math.round(100 + CAPTURE_DELAY_MS));
+    t.flow.onAudio({ t: "a", from: "bob", c: "call1", s: 0, d: "?77" });
+    expect(t.sent.at(-1)).toMatchObject({ t: "a", d: "!77" });
+    expect(t.played).toEqual([]);
+  });
+
   it("changes nothing when the server has no relay", async () => {
     const t = await answered(false);
     await t.wait(RELAY_AFTER_MS);
@@ -170,14 +185,14 @@ describe("the codec", () => {
     expect(10 * Math.log10(signal / error)).toBeGreaterThan(25); // dB
   });
 
-  it("cuts 48 kHz into quarter seconds and leaves silences out but for a heartbeat", () => {
+  it("cuts 48 kHz into 200 ms pieces and leaves silences out but for a heartbeat", () => {
     const sent: string[] = [];
     const chunker = createChunker(48000, (d) => sent.push(d));
-    const quarter = new Float32Array(12000);
-    chunker.push(Float32Array.from({ length: 12000 }, (_, i) => 0.3 * Math.sin(i / 20)));
+    const quiet = new Float32Array(9600);
+    chunker.push(Float32Array.from({ length: 9600 }, (_, i) => 0.3 * Math.sin(i / 20)));
     expect(sent.length).toBe(1);
     expect(decodeAdpcm(fromBase64(sent[0])).length).toBe(CHUNK_SAMPLES);
-    for (let i = 0; i < HEARTBEAT_CHUNKS * 2; i++) chunker.push(quarter);
-    expect(sent.length).toBe(1 + 3 + 2); // the hangover, then one every heartbeat
+    for (let i = 0; i < HEARTBEAT_CHUNKS * 2; i++) chunker.push(quiet);
+    expect(sent.length).toBe(1 + HANGOVER_CHUNKS + 2); // the hangover, then one every heartbeat
   });
 });
