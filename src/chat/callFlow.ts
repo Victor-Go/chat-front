@@ -1,6 +1,6 @@
 import type { Frame } from "./net/socket";
 import { MicError, type IceServer, type Peer, type PeerEvents } from "./net/call";
-import type { RelayAudio, RelayPlayer } from "./net/relayAudio";
+import { CAPTURE_DELAY_MS, type RelayAudio, type RelayPlayer } from "./net/relayAudio";
 import { CALL_MAX_PEOPLE, type CallMember, type CallOutcome, type CallReason, type CallView } from "./store";
 
 /**
@@ -23,6 +23,8 @@ import { CALL_MAX_PEOPLE, type CallMember, type CallOutcome, type CallReason, ty
  *
  * **No direct path.** A pair whose connection does not come up (or is lost) sends its audio over the server instead: each side sends `relay`, the
  * server hands the other side a ticket for that socket, and `{t:"a"}` frames with the audio go with the ticket. Once a pair relays it stays so.
+ *
+ * **The host** is whoever started the call (told inside the invite's description). Only they can take somebody out of it or end it for all (`remove`).
  *
  * Every person I rang leaves one message in the chat with them, written by me (`record`).
  */
@@ -67,6 +69,8 @@ export const ENDED_MS = 3000;
 export const KEEPALIVE_MS = 30_000;
 /** How often the media path is looked at for the small status line of the call screen. */
 export const NET_POLL_MS = 2000;
+/** How often the delay figure of the call screen is measured. */
+export const DELAY_EVERY_MS = 5000;
 /** How long the path to one person may take to come up once both are in the call; then that person is shown as not connected. */
 export const CONNECT_MS = 30_000;
 /** How long a direct path (or one through TURN) may take before the pair goes over the server. */
@@ -114,6 +118,9 @@ interface Member {
   /** Polls the media path while the call is being made or on (diagnose); lastBytes tells whether audio is still arriving. */
   netTimer: ReturnType<typeof setInterval> | undefined;
   lastBytes: number;
+  /** The delay shown for this person, and when it was last taken. */
+  delayMs: number | undefined;
+  delayAt: number;
   /** Device time when the audio of this pair came up, for the length in the record. */
   connectedAt: number | null;
   recorded: boolean;
@@ -143,11 +150,33 @@ interface Current {
   /** The microphone cut into pieces, while any pair relays. */
   capture: ReturnType<RelayAudio["capture"]> | null;
   seq: number;
+  /** Who started the call. */
+  host: string;
+  /** People the host took out: nothing is taken from them until the host lets them back. */
+  removed: Set<string>;
 }
 
 /** What a person leaving says about how the call ended when nobody else is left. */
 type Why = "noanswer" | "declined" | "ended" | "failed" | "refused";
 const LAST: Record<Exclude<Why, "refused">, CallReason> = { noanswer: "no_answer", declined: "declined", ended: "ended", failed: "failed" };
+
+/** The invite's description with the call's host in it (an older client reads only `type` and `sdp`). */
+function withHost(description: string, host: string): string {
+  try {
+    const d: unknown = JSON.parse(description);
+    return d && typeof d === "object" && host ? JSON.stringify({ ...d, host }) : description;
+  } catch {
+    return description;
+  }
+}
+function hostOf(description: string): string {
+  try {
+    const host = (JSON.parse(description) as { host?: unknown } | null)?.host;
+    return typeof host === "string" ? host : "";
+  } catch {
+    return "";
+  }
+}
 
 export function createCallFlow(d: CallDeps) {
   let cur: Current | null = null;
@@ -183,6 +212,8 @@ export function createCallFlow(d: CallDeps) {
       connectTimer: undefined,
       netTimer: undefined,
       lastBytes: 0,
+      delayMs: undefined,
+      delayAt: -Infinity,
       connectedAt: null,
       recorded: false,
       fallbackTimer: undefined,
@@ -338,14 +369,24 @@ export function createCallFlow(d: CallDeps) {
     const relay: NonNullable<Member["relay"]> = (m.relay = { player: d.relay.player(), ticket: "", heardAt: null, sentAt: 0, seq: 0, timer: undefined });
     m.stream = relay.player.stream;
     m.state = "connecting";
+    m.delayMs = undefined; // the direct path's figure says nothing about this one
+    m.delayAt = -Infinity;
+    // Said at once, and "waiting" until their side has answered with a ticket (a page that was not reloaded never does).
+    const status = () => ({ conn: m.state, ice: "", path: "relay" as const, flowing: relay.heardAt !== null && d.now() - relay.heardAt < 2 * NET_POLL_MS, waiting: !relay.ticket, ...(m.delayMs !== undefined ? { delayMs: m.delayMs } : {}) });
+    m.net = status();
     armConnect(c, m);
     sendRelay(c, m);
     let polls = 0;
     relay.timer = setInterval(() => {
       if (cur !== c || m.relay !== relay) return;
       if (d.now() - relay.sentAt >= (relay.heardAt === null ? RELAY_RETRY_MS : RELAY_RENEW_MS)) sendRelay(c, m);
+      // A probe over the same way the voice takes: "?<my time>", which their page sends straight back as "!<my time>".
+      if (relay.ticket && d.now() - m.delayAt >= DELAY_EVERY_MS) {
+        m.delayAt = d.now();
+        d.send({ t: "a", k: [relay.ticket], c: c.view.id, s: 0, d: `?${d.now()}` });
+      }
       if (++polls % 2 === 0) {
-        m.net = { conn: m.state, ice: "", path: "relay", flowing: relay.heardAt !== null && d.now() - relay.heardAt < 2 * NET_POLL_MS };
+        m.net = status();
         show();
       }
     }, NET_POLL_MS / 2);
@@ -365,7 +406,11 @@ export function createCallFlow(d: CallDeps) {
           if (cur !== c || c.members.get(m.userId) !== m) return;
           const flowing = n.bytesIn > m.lastBytes;
           m.lastBytes = n.bytesIn;
-          m.net = { conn: n.conn, ice: n.ice, path: n.path, flowing };
+          if (n.delayMs !== undefined && d.now() - m.delayAt >= DELAY_EVERY_MS) {
+            m.delayMs = n.delayMs;
+            m.delayAt = d.now();
+          }
+          m.net = { conn: n.conn, ice: n.ice, path: n.path, flowing, ...(m.delayMs !== undefined ? { delayMs: m.delayMs } : {}) };
           show();
         })
         .catch(() => {});
@@ -436,6 +481,8 @@ export function createCallFlow(d: CallDeps) {
       keepTimer: undefined,
       capture: null,
       seq: 0,
+      host: "",
+      removed: new Set(),
     };
   }
 
@@ -443,7 +490,7 @@ export function createCallFlow(d: CallDeps) {
   function know(c: Current, userId: string): Member | null {
     const have = c.members.get(userId);
     if (have) return have;
-    if (!userId || userId === d.myId() || !d.isContact(userId) || c.members.size >= CALL_MAX_PEOPLE - 1) return null;
+    if (!userId || userId === d.myId() || c.removed.has(userId) || !d.isContact(userId) || c.members.size >= CALL_MAX_PEOPLE - 1) return null;
     const m = newMember(userId, "waiting");
     c.members.set(userId, m);
     return m;
@@ -460,7 +507,7 @@ export function createCallFlow(d: CallDeps) {
     m.peer = peer;
     watchNet(c, m);
     const others = [...c.members.keys()].filter((k) => k !== m.userId);
-    const offer = await peer.offer();
+    const offer = withHost(await peer.offer(), c.host);
     if (cur !== c || c.members.get(m.userId) !== m) return "stale";
     if (!sendTo(c, m.userId, "invite", offer, others.length ? { with: others } : {})) return "unreachable";
     c.lastInvite = m.userId;
@@ -504,6 +551,8 @@ export function createCallFlow(d: CallDeps) {
       d.relay?.prime();
       const c = (cur = newCurrent(userId, "out", d.newId()));
       c.joined = true;
+      c.host = d.myId();
+      c.view.host = true;
       const m = newMember(userId, "ringing", { invited: true, joined: false });
       c.members.set(userId, m);
       show();
@@ -522,6 +571,11 @@ export function createCallFlow(d: CallDeps) {
       const c = cur;
       if (!c || !c.joined || !c.mic || c.view.phase === "ringing" || c.view.phase === "ended") return;
       if (c.members.has(userId) || c.members.size >= CALL_MAX_PEOPLE - 1 || userId === d.myId() || !d.isContact(userId)) return;
+      if (c.removed.has(userId)) {
+        if (!c.view.host) return; // only the host lets somebody back
+        c.removed.delete(userId);
+        for (const other of c.members.values()) sendTo(c, other.userId, "remove", `+${userId}`);
+      }
       const m = newMember(userId, "ringing", { invited: true });
       c.members.set(userId, m);
       show();
@@ -597,6 +651,26 @@ export function createCallFlow(d: CallDeps) {
       finish(undefined, { record: "cancelled" });
     },
 
+    /** The host takes one person out of the call (somebody still ringing included). */
+    remove(userId: string): void {
+      const c = cur;
+      const m = c?.members.get(userId);
+      if (!c || !c.view.host || !m || c.view.phase === "ended") return;
+      for (const other of c.members.values()) sendTo(c, other.userId, "remove", userId);
+      sendTo(c, userId, "end"); // a client that does not know `remove` leaves on this
+      c.removed.add(userId);
+      if (m.state === "ringing") recordMember(m, "cancelled");
+      dropMember(c, m, "ended");
+    },
+
+    /** The host ends the call for everybody. */
+    endForAll(): void {
+      const c = cur;
+      if (!c || !c.view.host || c.view.phase === "ended") return;
+      for (const m of c.members.values()) sendTo(c, m.userId, "remove", "*");
+      api.hangUp();
+    },
+
     setMuted(muted: boolean): void {
       if (!cur) return;
       for (const m of cur.members.values()) m.peer?.setMuted(muted);
@@ -624,6 +698,15 @@ export function createCallFlow(d: CallDeps) {
       const m = c.members.get(f.from);
       const relay = m?.relay;
       if (!m || !relay) return;
+      if (f.d.startsWith("?")) {
+        if (relay.ticket) d.send({ t: "a", k: [relay.ticket], c: c.view.id, s: 0, d: `!${f.d.slice(1, 20)}` });
+        return;
+      }
+      if (f.d.startsWith("!")) {
+        const rtt = d.now() - Number(f.d.slice(1));
+        if (rtt >= 0 && rtt < 60_000) m.delayMs = Math.round(rtt / 2 + CAPTURE_DELAY_MS + (relay.player.wait?.() ?? 0) * 1000);
+        return;
+      }
       const seq = Number(f.s) || 0;
       if (seq <= relay.seq && relay.seq - seq < 20) return; // late or twice: what came after it is already playing
       relay.seq = seq;
@@ -660,6 +743,7 @@ export function createCallFlow(d: CallDeps) {
         const c = (cur = newCurrent(from, "in", id));
         c.inviter = from;
         c.offer = data;
+        c.host = hostOf(data) || from;
         c.members.set(from, newMember(from, "waiting", { joined: true })); // their candidates for me wait until my answer is out (the outbox)
         // The others who are in the call: after answering I connect to each of them.
         if (Array.isArray(f.with)) for (const w of f.with) if (typeof w === "string" && w !== from) know(c, w);
@@ -689,6 +773,25 @@ export function createCallFlow(d: CallDeps) {
         return;
       }
       if (!from) return;
+
+      if (op === "remove") {
+        if (from !== c.host || !data) return;
+        if (data === "*" || data === d.myId()) {
+          // I leave: those I am with (and anybody I was ringing into it) hear that I am gone.
+          for (const m of c.members.values()) if (m.invited || m.joined || m.told || m.peer) sendTo(c, m.userId, "end");
+          finish(data === "*" ? "host_ended" : "removed", { record: "cancelled" });
+        } else if (data.startsWith("+")) c.removed.delete(data.slice(1));
+        else {
+          c.removed.add(data);
+          const gone = c.members.get(data);
+          if (gone) {
+            sendTo(c, data, "end");
+            dropMember(c, gone, "ended");
+          }
+        }
+        return;
+      }
+      if (c.removed.has(from)) return;
 
       if (op === "join") {
         // "I am in the call." A person I do not know yet is taken in when they are my contact and there is room.

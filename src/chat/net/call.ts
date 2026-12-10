@@ -54,6 +54,8 @@ export interface PeerNet {
   ice: string;
   path: "direct" | "relay" | "none";
   bytesIn: number;
+  /** How late the other voice is heard, roughly (ms): half the round trip plus what the receiving buffer holds. Absent until measured. */
+  delayMs?: number;
 }
 
 export type PeerFactory = (config: RTCConfiguration) => RTCPeerConnection;
@@ -274,10 +276,14 @@ export class CallPeer implements Peer {
     const byId = new Map<string, Record<string, unknown>>();
     let pairId = "";
     let bytesIn = 0;
+    let buffered = 0;
     (await this.pc.getStats()).forEach((r: Record<string, unknown>) => {
       byId.set(String(r.id), r);
       if (r.type === "transport" && typeof r.selectedCandidatePairId === "string") pairId = r.selectedCandidatePairId;
-      if (r.type === "inbound-rtp" && r.kind === "audio") bytesIn += Number(r.bytesReceived ?? 0);
+      if (r.type === "inbound-rtp" && r.kind === "audio") {
+        bytesIn += Number(r.bytesReceived ?? 0);
+        if (Number(r.jitterBufferEmittedCount) > 0) buffered = (Number(r.jitterBufferDelay) / Number(r.jitterBufferEmittedCount)) * 1000;
+      }
     });
     const pair = byId.get(pairId) ?? [...byId.values()].find((r) => r.type === "candidate-pair" && r.nominated === true && r.state === "succeeded");
     let path: PeerNet["path"] = "none";
@@ -285,7 +291,8 @@ export class CallPeer implements Peer {
       const kinds = [byId.get(String(pair.localCandidateId)), byId.get(String(pair.remoteCandidateId))].map((c) => c?.candidateType);
       path = kinds.includes("relay") ? "relay" : "direct";
     }
-    return { conn: this.pc.connectionState, ice: this.pc.iceConnectionState, path, bytesIn };
+    const rtt = Number(pair?.currentRoundTripTime);
+    return { conn: this.pc.connectionState, ice: this.pc.iceConnectionState, path, bytesIn, ...(Number.isFinite(rtt) ? { delayMs: Math.round((rtt * 1000) / 2 + buffered) } : {}) };
   }
 
   /** Closes this connection only: the microphone is shared by all the connections of a call and is released by the call flow. */

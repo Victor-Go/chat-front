@@ -98,7 +98,7 @@ interface Status {
   users: number;
   online: number;
   groups: number;
-  counters: { messages: number; fileBytes: number; connects?: number; errors: Record<string, number> };
+  counters: { messages: number; fileBytes: number; connects?: number; errors: Record<string, number>; relay?: { frames: number; forwarded: number; bytes: number } };
   /** One line per kind of refusal: `n` is how many times (absent: once), `at` the latest. */
   recentErrors: { at: number; status: number; code: string; method: string; path: string; n?: number }[];
   /** How often each kind of refusal happened on each route; absent from an older server. */
@@ -1106,10 +1106,17 @@ function StatusView({ go }: { go: (v: View) => void }) {
               }
             />
           </Group>
+          {(s.counters.relay || s.relayTickets) && (
+            <Group header={a.manage.relayGroup} footer={a.manage.relayNote}>
+              {s.counters.relay && <Row title={a.manage.relayFrames} value={s.counters.relay.frames} />}
+              {s.counters.relay && <Row title={a.manage.relayForwarded} value={s.counters.relay.forwarded} />}
+              {s.counters.relay && <Row title={a.manage.relayBytes} value={formatBytes(s.counters.relay.bytes)} />}
+              {s.relayTickets && <Row title={a.manage.relayTickets} value={`${s.relayTickets.used} / ${s.relayTickets.limit}`} />}
+            </Group>
+          )}
           <Group footer={[since, s.statsWriteFailures ? a.manage.statsNote(s.statsWriteFailures) : ""].filter(Boolean).join(" ") || undefined}>
             <Row title={a.manage.recentErrors} value={s.recentErrors.length} chevron onClick={() => go({ k: "statusRejected" })} />
             <Row title={a.manage.readCost} value={sumUnits(s.readCost)} chevron onClick={() => go({ k: "statusReads" })} />
-            {s.relayTickets && <Row title={a.manage.relayTickets} value={`${s.relayTickets.used} / ${s.relayTickets.limit}`} />}
             <Row title={a.manage.writeCost} value={sumUnits(s.writeCost)} chevron onClick={() => go({ k: "statusWrites" })} />
           </Group>
           <Group>
