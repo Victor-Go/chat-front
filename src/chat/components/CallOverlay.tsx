@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Lock, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { Lock, Mic, MicOff, Phone, PhoneOff, UserPlus } from "lucide-react";
 import { canChooseOutput, keepScreenAwake, listOutputs, onOutputsChange, sendOutputTo, type Output } from "../callDevice";
-import { answerCall, declineCall, hangUpCall, setCallMuted } from "../client";
-import { contactLabel, useChat } from "../store";
+import { addToCall, answerCall, declineCall, hangUpCall, setCallMuted } from "../client";
+import { CALL_MAX_PEOPLE, contactLabel, useChat, type CallMember } from "../store";
 import { useLang } from "../useChat";
 import { HoldToUnlock } from "./HoldToUnlock";
 import { Avatar } from "./ui";
@@ -19,31 +19,54 @@ function Elapsed({ since }: { since: number }) {
   return <>{`${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`}</>;
 }
 
+/** One person's voice, played from a hidden <audio> element (a call of several people has one each). */
+function MemberAudio({ stream, outputId }: { stream: MediaStream | null; outputId: string }) {
+  const { a } = useLang();
+  const audio = useRef<HTMLAudioElement>(null);
+  const [blocked, setBlocked] = useState(false);
+  const play = () => {
+    audio.current?.play()?.then(
+      () => setBlocked(false),
+      (e: unknown) => setBlocked((e as { name?: string })?.name === "NotAllowedError"),
+    );
+  };
+  useEffect(() => {
+    const el = audio.current;
+    if (!el) return;
+    el.srcObject = stream;
+    if (stream) play();
+  }, [stream]);
+  useEffect(() => {
+    if (outputId && audio.current) void sendOutputTo(audio.current, outputId);
+  }, [outputId, stream]);
+  return (
+    <>
+      <audio ref={audio} autoPlay playsInline />
+      {blocked && (
+        <button type="button" className="ch-call-hear" onClick={play}>
+          {a.call.tapToHear}
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
- * The voice call on screen: ringing (answer or decline), calling, connecting, in the call (mute, hang up) and, for a moment, how it ended. It is
+ * The voice call on screen: ringing (answer or decline), calling, connecting, in the call (mute, hang up, add a person) and, for a moment, how it ended. It is
  * drawn outside #root so that the privacy cover (which blurs #root and ignores taps there) can never hide or block the way to hang up.
- * The other person's audio plays from a hidden <audio> element.
+ * A call of two shows the other person large; a call of up to four shows everybody in a row. Everybody's audio plays from hidden <audio> elements.
  */
 export function CallOverlay() {
   const { a } = useLang();
   const call = useChat((s) => s.call);
-  const who = useChat((s) => {
-    const c = s.contacts.find((x) => x.userId === s.call?.userId);
-    return c ? contactLabel(c) : "";
-  });
-  const audio = useRef<HTMLAudioElement>(null);
-  const remote = call?.remote ?? null;
+  const contacts = useChat((s) => s.contacts);
+  const canCall = useChat((s) => s.account.canCall);
   // From answering until the end: the screen stays awake, the sound output can be chosen, and the screen can be locked against stray touches.
   const live = call?.phase === "connecting" || call?.phase === "active";
   const [locked, setLocked] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [outputs, setOutputs] = useState<Output[]>([]);
   const [outputId, setOutputId] = useState("");
-  useEffect(() => {
-    const el = audio.current;
-    if (!el) return;
-    el.srcObject = remote;
-    if (remote) void el.play().catch(() => {});
-  }, [remote]);
   useEffect(() => {
     if (!live) {
       setLocked(false);
@@ -61,9 +84,21 @@ export function CallOverlay() {
     };
   }, [live]);
   useEffect(() => {
-    if (outputId && audio.current) void sendOutputTo(audio.current, outputId);
-  }, [outputId, remote]);
+    if (!call) setAdding(false);
+  }, [call]);
   if (!call) return null;
+
+  const labelOf = (userId: string): string => {
+    const c = contacts.find((x) => x.userId === userId);
+    return c ? contactLabel(c) : "";
+  };
+  // Before the first member is known (the microphone is being asked for) the screen already names the person.
+  const members: CallMember[] = call.members.length ? call.members : [{ userId: call.userId, state: "ringing", stream: null }];
+  const group = members.length > 1;
+  const who = members.map((m) => labelOf(m.userId)).filter(Boolean).join(", ");
+  const inCall = new Set(members.map((m) => m.userId));
+  const candidates = contacts.filter((c) => !c.deleted && !inCall.has(c.userId));
+  const canAdd = canCall && (call.phase === "calling" || live) && members.length < CALL_MAX_PEOPLE - 1 && candidates.length > 0;
 
   const status =
     call.phase === "ringing"
@@ -77,26 +112,50 @@ export function CallOverlay() {
             : call.phase === "ended" && call.reason
               ? a.call.reasons[call.reason]
               : "";
+  const memberState = (m: CallMember): string => (m.state === "ringing" ? a.call.calling : m.state === "connecting" ? a.call.connecting : m.state === "failed" ? a.call.memberFailed : "");
+  const netText = (n: NonNullable<CallMember["net"]>): string =>
+    n.path === "none" ? `${a.call.pathNone} (${n.ice})` : `${n.path === "relay" ? a.call.pathRelay : a.call.pathDirect} · ${n.flowing ? a.call.hearing : a.call.silent}`;
 
   return createPortal(
     <div className="ch-call" role="dialog" aria-modal="false" aria-label={a.call.title} data-phase={call.phase}>
-      <audio ref={audio} autoPlay playsInline />
+      {members.map((m) => (
+        <MemberAudio key={m.userId} stream={m.stream} outputId={outputId} />
+      ))}
       {locked && live && (
         <div className="ch-call-lock">
           <HoldToUnlock label={a.call.unlockHint} onUnlock={() => setLocked(false)} />
           <span>{a.call.lockedHint}</span>
         </div>
       )}
-      <Avatar userId={call.userId} size={64} />
-      <div className="ch-call-who">{who}</div>
+      {group ? (
+        <div className="ch-call-people">
+          {members.map((m) => (
+            <div key={m.userId} className="ch-call-person" data-state={m.state}>
+              <Avatar userId={m.userId} size={44} />
+              <span className="ch-call-person-name">{labelOf(m.userId)}</span>
+              <span className="ch-call-person-state">{memberState(m)}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          <Avatar userId={call.userId} size={64} />
+          <div className="ch-call-who">{who}</div>
+        </>
+      )}
+      {group && call.phase === "ringing" && <div className="ch-call-who">{who}</div>}
       <div className="ch-call-status" role="status" aria-live="assertive">
         {status}
       </div>
-      {live && call.net && (
-        <div className="ch-call-net" data-flowing={call.net.flowing}>
-          {call.net.path === "none" ? `${a.call.pathNone} (${call.net.ice})` : `${call.net.path === "relay" ? a.call.pathRelay : a.call.pathDirect} · ${call.net.flowing ? a.call.hearing : a.call.silent}`}
-        </div>
-      )}
+      {live &&
+        members
+          .filter((m) => m.net)
+          .map((m) => (
+            <div key={m.userId} className="ch-call-net" data-flowing={m.net!.flowing}>
+              {group ? `${labelOf(m.userId)}: ` : ""}
+              {netText(m.net!)}
+            </div>
+          ))}
       {live && canChooseOutput() && outputs.length >= 2 && (
         <select className="ch-call-select" aria-label={a.call.output} value={outputId} onChange={(e) => setOutputId(e.target.value)}>
           <option value="">{a.call.output}</option>
@@ -106,6 +165,24 @@ export function CallOverlay() {
             </option>
           ))}
         </select>
+      )}
+      {adding && canAdd && (
+        <div className="ch-call-picker" role="menu" aria-label={a.call.addTitle}>
+          {candidates.map((c) => (
+            <button
+              key={c.userId}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setAdding(false);
+                void addToCall(c.userId);
+              }}
+            >
+              <Avatar userId={c.userId} size={28} />
+              <span>{contactLabel(c)}</span>
+            </button>
+          ))}
+        </div>
       )}
       <div className="ch-call-actions">
         {call.phase === "ringing" && (
@@ -121,6 +198,11 @@ export function CallOverlay() {
         {(call.phase === "connecting" || call.phase === "active") && (
           <button type="button" className="ch-call-btn" aria-label={call.muted ? a.call.unmute : a.call.mute} aria-pressed={call.muted} onClick={() => setCallMuted(!call.muted)}>
             {call.muted ? <MicOff size={24} /> : <Mic size={24} />}
+          </button>
+        )}
+        {canAdd && (
+          <button type="button" className="ch-call-btn" aria-label={a.call.add} aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+            <UserPlus size={24} />
           </button>
         )}
         {live && (

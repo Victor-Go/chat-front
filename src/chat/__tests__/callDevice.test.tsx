@@ -49,7 +49,7 @@ describe("the sound outputs", () => {
 });
 
 describe("the call screen", () => {
-  const live: CallView = { id: "k", userId: "bob", dir: "out", phase: "active", muted: false, startedAt: 1, remote: null };
+  const live: CallView = { id: "k", userId: "bob", dir: "out", phase: "active", muted: false, startedAt: 1, members: [] };
   beforeEach(() => {
     setLang("en");
     vi.stubGlobal("navigator", { wakeLock: { request: async () => ({ release: async () => {} }) } });

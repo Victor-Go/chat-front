@@ -1699,6 +1699,63 @@ section > .ch-primary {
   color: #c8d3de;
 }
 
+.ch-call-people {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+}
+.ch-call-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 84px;
+  min-width: 0;
+}
+.ch-call-person[data-state="ringing"] > :first-child,
+.ch-call-person[data-state="connecting"] > :first-child {
+  opacity: 0.55;
+}
+.ch-call-person[data-state="failed"] > :first-child {
+  opacity: 0.35;
+}
+.ch-call-person-name {
+  font-size: 13px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ch-call-person-state {
+  font-size: 11px;
+  color: var(--ch-muted);
+  min-height: 1.3em;
+}
+.ch-call-picker {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--ch-line);
+  border-radius: 12px;
+}
+.ch-call-picker > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: none;
+  border: 0;
+  color: var(--ch-fg);
+  text-align: start;
+  cursor: pointer;
+}
+.ch-call-picker > button + button {
+  border-top: 1px solid var(--ch-line);
+}
 .ch-call-net {
   font-size: 12px;
   color: var(--ch-muted);
@@ -1776,3 +1833,4 @@ section > .ch-primary {
   vertical-align: baseline;
   line-height: 1.5;
 }
+.ch-call-hear { border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; cursor: pointer; }
