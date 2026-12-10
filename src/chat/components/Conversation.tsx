@@ -17,7 +17,7 @@ import { ContactInfo } from "./ContactInfo";
 import { GroupInfo } from "./GroupInfo";
 import { splitLinks } from "../links";
 import { quoteInto, splitBlocks, splitBold } from "../richText";
-import { DELETE_MAX, canDelete, moderatesGroup } from "../selection";
+import { DELETE_MAX, canDelete, deletionOff, moderatesGroup } from "../selection";
 import { Avatar, Marquee, Modal, TitleBadge } from "./ui";
 import { MessagePopup } from "./MessagePopup";
 import { OfficialMessage } from "./OfficialMessage";
@@ -215,9 +215,10 @@ export function Conversation() {
   const raf = useRef(0);
   const permissions = useChat((st) => st.permissions);
   const moderator = moderatesGroup(group, me?.userId ?? "", permissions);
-  const deletable = new Set(visible.filter((m) => canDelete(m, moderator)).map((m) => m.seq));
+  const noDelete = deletionOff(group, me);
+  const deletable = new Set(visible.filter((m) => canDelete(m, moderator, noDelete)).map((m) => m.seq));
   // A message that was deleted meanwhile (by the push, by a reload) drops out of the selection by itself.
-  const chosen = visible.filter((m) => picked.has(m.seq) && canDelete(m, moderator));
+  const chosen = visible.filter((m) => picked.has(m.seq) && canDelete(m, moderator, noDelete));
   const stopSelecting = () => {
     setSelecting(false);
     setPicked(new Set());

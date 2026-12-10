@@ -173,6 +173,8 @@ export interface Group {
   muted?: boolean;
   /** Members who may not write (never the owner or an administrator). */
   mutedUsers?: string[];
+  /** False: only the owner and administrators may delete messages. (Missing on a server older than 1.4.0: allowed.) */
+  memberDelete?: boolean;
   members: GroupMember[];
   /** Key generation -> key; filled from the vault and the server's wrapped keys. */
   keys: Map<number, Uint8Array>;

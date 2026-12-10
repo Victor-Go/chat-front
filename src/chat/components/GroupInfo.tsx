@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { deleteGroup, inviteToGroup, kickMember, leaveGroup, muteGroup, rekeyGroup, takeOverGroup, transferGroup } from "../client";
+import { deleteGroup, inviteToGroup, kickMember, leaveGroup, muteGroup, rekeyGroup, setMemberDelete, takeOverGroup, transferGroup } from "../client";
 import { errorOf } from "../i18nApp";
 import { PATH, go } from "../route";
 import { GROUP_MAX, contactLabel, nameText, useCan, useChat, type Group } from "../store";
@@ -23,6 +23,7 @@ export function GroupInfo({ group, onClose }: { group: Group; onClose: () => voi
   const [kicking, setKicking] = useState<{ userId: string; handle: string; aliased?: boolean } | null>(null);
   const canDeleteAny = useCan("groups.delete_any");
   const canMuteAny = useCan("groups.mute_any");
+  const canModerate = useCan("groups.delete_messages");
   const canTakeOver = useCan("groups.take_over");
   const canKickAny = useCan("groups.kick_any");
   const canAddAny = useCan("groups.add_any");
@@ -31,6 +32,7 @@ export function GroupInfo({ group, onClose }: { group: Group; onClose: () => voi
   // The owner removes members and re-keys; so does an administrator with groups.kick_any (the modal only opens for a member).
   const canKick = isOwner || canKickAny;
   const mutedUsers = group.mutedUsers ?? [];
+  const memberDelete = group.memberDelete !== false;
 
   const run = async (fn: () => Promise<void>, closeAfter = false) => {
     setBusy(true);
@@ -137,6 +139,14 @@ export function GroupInfo({ group, onClose }: { group: Group; onClose: () => voi
           <span className="ch-hint ch-grow">{a.muteAllHint}</span>
           <button type="button" className="ch-secondary" disabled={busy} onClick={() => void run(() => muteGroup(group.id, !group.muted))}>
             {group.muted ? a.unmuteAll : a.muteAll}
+          </button>
+        </section>
+      )}
+      {(isOwner || canModerate) && (
+        <section className="ch-row-form">
+          <span className="ch-hint ch-grow">{memberDelete ? a.memberDeleteOn : a.memberDeleteOff}</span>
+          <button type="button" className="ch-secondary" disabled={busy} onClick={() => void run(() => setMemberDelete(group.id, !memberDelete))}>
+            {memberDelete ? a.forbidDelete : a.allowDelete}
           </button>
         </section>
       )}
