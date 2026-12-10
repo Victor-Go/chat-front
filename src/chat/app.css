@@ -616,7 +616,9 @@ textarea:disabled {
   align-items: flex-end;
   gap: 8px;
   align-self: flex-start;
-  max-width: 100%;
+  /* The widest a bubble gets (78% of the list), plus the avatar and the gap. The percentage belongs here: the row is only as wide as what is in it, so a
+     percentage on the bubble would be of the bubble's own width and break even a few words. */
+  max-width: calc(78% + 40px);
 }
 
 .ch-msgrow.ch-mine {
@@ -625,7 +627,7 @@ textarea:disabled {
 }
 
 .ch-msg {
-  max-width: min(78%, 520px);
+  max-width: 520px;
   min-width: 0;
   background: var(--ch-card);
   border-radius: 14px 14px 14px 4px;
@@ -1544,6 +1546,7 @@ section > .ch-primary {
   display: block;
 }
 .ch-msgrow.ch-official {
+  max-width: 100%;
   align-self: stretch;
   align-items: center;
   justify-content: center;
