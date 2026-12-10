@@ -75,8 +75,11 @@ export const DELAY_EVERY_MS = 5000;
 export const CONNECT_MS = 30_000;
 /** How long a direct path (or one through TURN) may take before the pair goes over the server. */
 export const RELAY_AFTER_MS = 6000;
-/** While nothing has been heard over the server, `relay` is sent again this often (a frame may have been lost with a socket). */
+/** While nothing is heard over the server, `relay` is sent again: after this long, then twice as long each time, up to `RELAY_RETRY_MAX_MS`. */
 export const RELAY_RETRY_MS = 5000;
+export const RELAY_RETRY_MAX_MS = 40_000;
+/** A quiet person is still heard every 3 s (the heartbeat): this long without a piece means the way is broken. */
+export const RELAY_STALE_MS = 8000;
 /** A ticket lasts 10 minutes: a new one is given this often. */
 export const RELAY_RENEW_MS = 8 * 60_000;
 /** A `relay` from somebody I sent one to longer ago than this is answered with mine: theirs may be a retry because mine never arrived. */
@@ -126,7 +129,7 @@ interface Member {
   recorded: boolean;
   fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   /** Set once the pair's audio goes over the server. `ticket` is what lets me send to them. */
-  relay: { player: RelayPlayer; ticket: string; heardAt: number | null; sentAt: number; seq: number; timer: ReturnType<typeof setInterval> | undefined } | null;
+  relay: { player: RelayPlayer; ticket: string; heardAt: number | null; sentAt: number; tries: number; seq: number; timer: ReturnType<typeof setInterval> | undefined } | null;
 }
 
 interface Current {
@@ -366,20 +369,31 @@ export function createCallFlow(d: CallDeps) {
     clearInterval(m.netTimer);
     m.peer?.close();
     m.peer = null;
-    const relay: NonNullable<Member["relay"]> = (m.relay = { player: d.relay.player(), ticket: "", heardAt: null, sentAt: 0, seq: 0, timer: undefined });
+    const relay: NonNullable<Member["relay"]> = (m.relay = { player: d.relay.player(), ticket: "", heardAt: null, sentAt: 0, tries: 0, seq: 0, timer: undefined });
     m.stream = relay.player.stream;
     m.state = "connecting";
     m.delayMs = undefined; // the direct path's figure says nothing about this one
     m.delayAt = -Infinity;
     // Said at once, and "waiting" until their side has answered with a ticket (a page that was not reloaded never does).
-    const status = () => ({ conn: m.state, ice: "", path: "relay" as const, flowing: relay.heardAt !== null && d.now() - relay.heardAt < 2 * NET_POLL_MS, waiting: !relay.ticket, ...(m.delayMs !== undefined ? { delayMs: m.delayMs } : {}) });
+    const status = () => ({ conn: m.state, ice: "", path: "relay" as const, flowing: relay.heardAt !== null && d.now() - relay.heardAt < 2 * NET_POLL_MS, waiting: !relay.ticket, ...(m.delayMs !== undefined && !stale() ? { delayMs: m.delayMs } : {}) });
+    const stale = () => relay.heardAt !== null && d.now() - relay.heardAt > RELAY_STALE_MS;
     m.net = status();
     armConnect(c, m);
     sendRelay(c, m);
     let polls = 0;
     relay.timer = setInterval(() => {
       if (cur !== c || m.relay !== relay) return;
-      if (d.now() - relay.sentAt >= (relay.heardAt === null ? RELAY_RETRY_MS : RELAY_RENEW_MS)) sendRelay(c, m);
+      d.relay?.resume?.();
+      // Nothing from them: a new ticket for them, and a look at my own socket (with the direct connection closed, nothing else would notice that
+      // it is dead, after a change of network for one).
+      const broken = relay.heardAt === null || stale();
+      if (d.now() - relay.sentAt >= (broken ? Math.min(RELAY_RETRY_MS * 2 ** relay.tries, RELAY_RETRY_MAX_MS) : RELAY_RENEW_MS)) {
+        if (broken) {
+          relay.tries++;
+          d.pathLost?.();
+        }
+        sendRelay(c, m);
+      }
       // A probe over the same way the voice takes: "?<my time>", which their page sends straight back as "!<my time>".
       if (relay.ticket && d.now() - m.delayAt >= DELAY_EVERY_MS) {
         m.delayAt = d.now();
@@ -711,6 +725,7 @@ export function createCallFlow(d: CallDeps) {
       if (seq <= relay.seq && relay.seq - seq < 20) return; // late or twice: what came after it is already playing
       relay.seq = seq;
       relay.heardAt = d.now();
+      relay.tries = 0;
       relay.player.push(f.d);
       if (m.state !== "connected") connected(c, m);
     },

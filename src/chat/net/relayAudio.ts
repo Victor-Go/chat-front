@@ -17,9 +17,13 @@ export const HANGOVER_CHUNKS = 4;
 export const HEARTBEAT_CHUNKS = 15;
 /** What a piece waits before it leaves: its own length and the capture buffer (ms). Part of the delay of a relayed voice. */
 export const CAPTURE_DELAY_MS = (CHUNK_SAMPLES / RELAY_RATE) * 1000 + 85;
-/** How long playback is held back to even out the network, and how much may wait to be played before further pieces are dropped (seconds). */
+/**
+ * How long playback is held back to even out the network (seconds). Nothing is ever played faster or over something else to catch up (the voice
+ * would sound different): with more than `MAX_BACKLOG` waiting, silent pieces are left out, and speech only beyond `HARD_BACKLOG`.
+ */
 export const PLAY_DELAY = 0.15;
 export const MAX_BACKLOG = 0.6;
+export const HARD_BACKLOG = 1.5;
 
 const STEPS = [
   7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337,
@@ -71,6 +75,12 @@ export function decodeAdpcm(bytes: Uint8Array): Int16Array {
     out[i] = state.pred;
   }
   return out;
+}
+
+function isSilent(pcm: Int16Array): boolean {
+  let energy = 0;
+  for (let i = 0; i < pcm.length; i++) energy += (pcm[i] / 32768) ** 2;
+  return Math.sqrt(energy / pcm.length) < SILENCE_RMS;
 }
 
 export function toBase64(bytes: Uint8Array): string {
@@ -156,6 +166,8 @@ export interface RelayAudio {
   prime(): void;
   capture(mic: MediaStream, onChunk: (data: string) => void): { force(): void; stop(): void };
   player(): RelayPlayer;
+  /** A phone stops the sound when the page is put away or a call comes in: ask for it again. */
+  resume?(): void;
 }
 
 let context: AudioContext | null = null;
@@ -169,11 +181,17 @@ export const relayAudio: RelayAudio = {
   supported: () => typeof AudioContext !== "undefined" && typeof AudioContext.prototype.createScriptProcessor === "function" && typeof AudioContext.prototype.createMediaStreamDestination === "function",
 
   prime() {
+    // A tap anywhere is a chance to get the sound back where a browser only gives it for one.
+    if (typeof document !== "undefined") document.addEventListener("pointerdown", () => this.resume?.(), { passive: true, once: true });
     try {
       if (this.supported()) audioContext();
     } catch {
       /* no audio context now: the call goes on, directly */
     }
+  },
+
+  resume() {
+    if (context && context.state !== "running" && context.state !== "closed") void context.resume()?.catch(() => {});
   },
 
   capture(mic, onChunk) {
@@ -217,7 +235,7 @@ export const relayAudio: RelayAudio = {
         // After a pause, start again a little ahead of now. When too much has piled up (a burst after a stall), this piece is dropped: what is
         // already scheduled cannot be taken back, and starting earlier than it ends would play two voices on top of each other.
         if (next < ctx.currentTime) next = ctx.currentTime + PLAY_DELAY;
-        else if (next > ctx.currentTime + MAX_BACKLOG) return;
+        else if (next - ctx.currentTime > MAX_BACKLOG && (next - ctx.currentTime > HARD_BACKLOG || isSilent(pcm))) return;
         waited = next - ctx.currentTime;
         node.start(next);
         next += buffer.duration;
