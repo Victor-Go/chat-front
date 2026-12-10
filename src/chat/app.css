@@ -1579,12 +1579,42 @@ section > .ch-primary {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 20px 16px 16px;
+  padding: 4px 16px 16px;
   background: var(--ch-card);
   color: var(--ch-fg);
   border: 1px solid var(--ch-line);
   border-radius: 20px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.28);
+}
+/* The bar at the top of the card, like the iOS home bar: what to take hold of to move it. The button is much larger than the bar, for a finger. */
+.ch-call-grip {
+  align-self: stretch;
+  height: 24px;
+  margin: 0 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ch-call-grip::before {
+  content: "";
+  width: 40px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.28;
+}
+.ch-call-grip:active {
+  cursor: grabbing;
+}
+.ch-call-grip:active::before {
+  opacity: 0.5;
 }
 .ch-call-who {
   font-size: 18px;
