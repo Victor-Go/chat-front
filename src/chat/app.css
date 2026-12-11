@@ -1876,3 +1876,8 @@ section > .ch-primary {
   place-items: center;
   min-height: 60vh;
 }
+
+/* "Stay signed in" is the less careful choice, so it is red; "Don't stay" is the ordinary blue button. */
+.ch-primary.ch-primary-red {
+  background: var(--ch-bad);
+}
