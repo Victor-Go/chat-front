@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { configure, resumeSession, resumeView } from "./client";
 import { AccountPage } from "./components/AccountPage";
 import { Shell } from "./components/Shell";
 import { getConfig } from "./config";
-import { useIdleLogout, usePrivacyCover, useWipeOnLeave } from "./hooks";
+import { useIdleLogout, usePrivacyCover, useReturnFromCache, useWipeOnLeave } from "./hooks";
 import { appMessages } from "./i18nApp";
 import { useLangStore } from "./lang";
 import { Api } from "./net/api";
@@ -45,6 +45,8 @@ export function App() {
     };
   }, []);
 
+  const resume = useCallback(() => void resumeSession((n) => appMessages[useLangStore.getState().lang].lockedIdle(n)), []);
+
   // The tab title carries the unread count, so a message is noticed even when nothing else is.
   const unreadTotal = useChat(totalUnread);
   useEffect(() => {
@@ -69,8 +71,9 @@ export function App() {
       callTitle: (who) => text().callNotifyTitle(who),
       lockNotice: (why) => (why === "expired" ? text().lockedExpired : why === "replaced" ? text().lockedReplaced : text().lockedKicked),
     });
-    void resumeSession((n) => text().lockedIdle(n));
-  }, [api]);
+    resume();
+  }, [api, resume]);
+  useReturnFromCache(resume);
 
   // Signed out, the address is the sign-in page; signing in lands on the page that was asked for (or the chat list).
   useEffect(() => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { callInProgress, lock, touch } from "./client";
-import { noteActivity, settleOnLeave } from "./resume";
+import { noteActivity } from "./resume";
 import { useChat } from "./store";
 
 /** Anything the user does with the page counts, including swiping. A mouse only counts when it really moves (see MOVE_*). */
@@ -80,20 +80,26 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
 export function useWipeOnLeave(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
-    const onHide = () => {
-      settleOnLeave(Date.now());
-      lock(null, { keepSaved: true });
-    };
-    const onShow = (e: PageTransitionEvent) => {
-      if (e.persisted) lock(null, { keepSaved: true });
-    };
+    const onHide = () => lock(null, { keepSaved: true });
     window.addEventListener("pagehide", onHide);
-    window.addEventListener("pageshow", onShow);
-    return () => {
-      window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("pageshow", onShow);
-    };
+    return () => window.removeEventListener("pagehide", onHide);
   }, [enabled]);
+}
+
+/**
+ * A page that comes back from the back/forward cache starts from nothing: whatever is left is wiped, then `resume` may sign in
+ * again with what the tab kept. Always listening, because by then the page is already signed out.
+ */
+export function useReturnFromCache(resume: () => void): void {
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      lock(null, { keepSaved: true });
+      resume();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [resume]);
 }
 
 /**
