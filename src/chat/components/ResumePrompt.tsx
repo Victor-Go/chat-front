@@ -37,10 +37,10 @@ export function ResumePrompt() {
           {a.resumeFailed}
         </div>
       )}
-      <button type="button" className="ch-primary" disabled={busy} onClick={() => void keep()}>
+      <button type="button" className="ch-primary ch-primary-red" disabled={busy} onClick={() => void keep()}>
         {a.resumeYes}
       </button>
-      <button type="button" className="ch-secondary" onClick={close}>
+      <button type="button" className="ch-primary" onClick={close}>
         {a.resumeNo}
       </button>
     </Modal>
