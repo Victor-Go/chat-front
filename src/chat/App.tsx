@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { configure, resumeView } from "./client";
+import { configure, resumeSession, resumeView } from "./client";
 import { AccountPage } from "./components/AccountPage";
 import { Shell } from "./components/Shell";
 import { getConfig } from "./config";
@@ -9,6 +9,7 @@ import { appMessages } from "./i18nApp";
 import { useLangStore } from "./lang";
 import { Api } from "./net/api";
 import { armSound } from "./sound";
+import { ResumePrompt } from "./components/ResumePrompt";
 import { CallOverlay } from "./components/CallOverlay";
 import { WelcomeNotice } from "./components/WelcomeNotice";
 import { CHAT_PATHS, PATH, isChatPath, sectionOf, showPath, startPath, useLocation } from "./route";
@@ -31,6 +32,7 @@ export function App() {
     return bases.length ? new Api(bases) : null;
   }, []);
   const ready = phase === "ready";
+  const resuming = useChat((s) => s.resuming);
 
   // Browsers allow sound only after the user has touched the page, and phones count only a finished tap. Every tap, click and
   // key press (re)unlocks the chime, so it also recovers after the browser put the audio to sleep.
@@ -67,18 +69,20 @@ export function App() {
       callTitle: (who) => text().callNotifyTitle(who),
       lockNotice: (why) => (why === "expired" ? text().lockedExpired : why === "replaced" ? text().lockedReplaced : text().lockedKicked),
     });
+    void resumeSession((n) => text().lockedIdle(n));
   }, [api]);
 
   // Signed out, the address is the sign-in page; signing in lands on the page that was asked for (or the chat list).
   useEffect(() => {
+    if (resuming) return;
     showPath(ready ? resumePath(canManage) : PATH.account);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+  }, [ready, resuming]);
   // Going back to an old entry while signed out must not show a signed-in address.
   const here = useLocation().path;
   useEffect(() => {
-    if (!ready && here !== PATH.account) showPath(PATH.account);
-  }, [ready, here]);
+    if (!ready && !resuming && here !== PATH.account) showPath(PATH.account);
+  }, [ready, resuming, here]);
 
   useWipeOnLeave(ready);
   const { warning } = useIdleLogout(ready, a.lockedIdle);
@@ -91,9 +95,10 @@ export function App() {
 
   return (
     <>
-      {ready ? <Shell /> : <AccountPage />}
+      {ready ? <Shell /> : resuming ? <div className="ch-resuming" role="status">{a.resuming}</div> : <AccountPage />}
       {ready && <CallOverlay />}
       {ready && <WelcomeNotice />}
+      {ready && <ResumePrompt />}
       {ready && warning && (
         <div className="ch-toast" role="alert">
           {a.idleWarning}

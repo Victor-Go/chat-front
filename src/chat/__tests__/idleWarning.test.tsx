@@ -40,6 +40,14 @@ describe("the inactivity logout", () => {
     expect(lock).toHaveBeenCalled();
   });
 
+  it("does not take the list scrolling by itself (a new message) for the person", () => {
+    renderHook(() => useIdleLogout(true, notice));
+    act(() => void vi.advanceTimersByTime(50_000));
+    act(() => void window.dispatchEvent(new Event("scroll")));
+    act(() => void vi.advanceTimersByTime(11_000));
+    expect(lock).toHaveBeenCalled();
+  });
+
   it("counts a real mouse movement as activity", () => {
     renderHook(() => useIdleLogout(true, notice));
     act(() => void vi.advanceTimersByTime(50_000));

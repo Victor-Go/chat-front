@@ -225,6 +225,12 @@ export interface ChatState {
   notifyDismissed: boolean;
   /** Set when an account was just created: the one-time notice about signing out and typing is shown until it is closed. */
   welcome: boolean;
+  /** Set after every sign-in: the question whether a reload should keep it is shown until answered. */
+  askResume: boolean;
+  /** A reloaded page is getting its sign-in back. */
+  resuming: boolean;
+  /** When the person was last active before this page was loaded, after a resume; the idle timer starts from it. */
+  resumedAt: number | null;
   /** Bumped when the server says the AWS usage snapshot changed (notice "aws"), and when the socket comes back: the usage page reads it again. */
   awsTick: number;
   activeConv: string | null;
@@ -315,6 +321,9 @@ export const initialState: ChatState = {
   sound: true,
   notifyDismissed: false,
   welcome: false,
+  askResume: false,
+  resuming: false,
+  resumedAt: null,
   awsTick: 0,
   activeConv: null,
   popup: null,
