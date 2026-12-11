@@ -4,7 +4,7 @@ The web client of a private, end-to-end encrypted chat: text, voice messages, im
 
 ## What it does in the browser
 
-- **All cryptography is client-side.** OPAQUE sign-in (the password never leaves the browser), X-Wing (X25519 + ML-KEM-768) identity keys, AES-256-GCM with a fresh HKDF subkey per message, an encrypted per-user vault. Keys live in memory only: nothing in cookies, `localStorage`, IndexedDB or the Cache API.
+- **All cryptography is client-side.** OPAQUE sign-in (the password never leaves the browser), X-Wing (X25519 + ML-KEM-768) identity keys, AES-256-GCM with a fresh HKDF subkey per message, an encrypted per-user vault. Keys live in memory only: nothing in cookies, `localStorage`, IndexedDB or the Cache API. The one exception is chosen by the person after signing in: to stay signed in over a reload, `sessionStorage` keeps the master key sealed with a key that only the server holds, until the idle time or the session ends (`src/chat/resume.ts`).
 - **Lane failover.** The API and WebSocket addresses are pools. The client probes them, uses the first that answers, and moves on by itself when one stops answering. A signed address list (`/chat/endpoints.json`, Ed25519) moves users to new addresses without a rebuild.
 - **Safe resends.** Every message carries a client id; resending after a lost answer never duplicates it.
 - **Strict CSP.** `connect-src` is written at build time from the configured addresses; nothing else can be reached.

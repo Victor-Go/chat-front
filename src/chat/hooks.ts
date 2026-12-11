@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { callInProgress, lock, touch } from "./client";
+import { noteActivity, settleOnLeave } from "./resume";
 import { useChat } from "./store";
 
 /** Anything the user does with the page counts, including swiping. A mouse only counts when it really moves (see MOVE_*). */
-const ACTIVITY = ["pointerdown", "touchstart", "touchmove", "scroll", "wheel", "keydown", "input"] as const;
+// Not "scroll": the chat scrolls itself to a new message, and that must not look like the person. A scroll by the person comes
+// with a touch, a wheel, a key or a pointer.
+const ACTIVITY = ["pointerdown", "touchstart", "touchmove", "wheel", "keydown", "input"] as const;
 const WARN_MS = 30_000;
 /** A mouse or pen moving at least this many pixels within this time is activity; a nudge of the desk or a twitch is not. */
 const MOVE_PX = 10;
@@ -22,7 +25,8 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
       setWarning(false); // signed out (by this timer or any other way): the warning that was up has nothing left to warn about
       return;
     }
-    let last = Date.now();
+    // After a reload the time runs on from the last activity before it.
+    let last = useChat.getState().resumedAt ?? Date.now();
     const limit = idleMinutes * 60_000;
     const check = () => {
       // A voice call is activity: the person is talking, not idle, and signing them out would cut the call.
@@ -33,6 +37,7 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
     };
     const onActivity = () => {
       last = Date.now();
+      noteActivity(last);
       setWarning((w) => (w ? false : w));
       touch();
     };
@@ -75,9 +80,12 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
 export function useWipeOnLeave(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
-    const onHide = () => lock(null);
+    const onHide = () => {
+      settleOnLeave(Date.now());
+      lock(null, { keepSaved: true });
+    };
     const onShow = (e: PageTransitionEvent) => {
-      if (e.persisted) lock(null);
+      if (e.persisted) lock(null, { keepSaved: true });
     };
     window.addEventListener("pagehide", onHide);
     window.addEventListener("pageshow", onShow);
