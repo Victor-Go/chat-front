@@ -4,23 +4,19 @@ import { deliveryOf } from "../delivery";
 
 describe("deliveryOf", () => {
   it("passes sending and failed through", () => {
-    expect(deliveryOf({ status: "sending", seq: 0 }, 5, true)).toBe("sending");
-    expect(deliveryOf({ status: "failed", seq: 0 }, 5, true)).toBe("failed");
+    expect(deliveryOf({ status: "sending", seq: 0 }, 5)).toBe("sending");
+    expect(deliveryOf({ status: "failed", seq: 0 }, 5)).toBe("failed");
   });
 
   it("shows a check once the server has it, and an eye once the other person read that far", () => {
-    expect(deliveryOf({ status: "sent", seq: 3 }, 0, true)).toBe("sent");
-    expect(deliveryOf({ status: "sent", seq: 3 }, 2, true)).toBe("sent");
-    expect(deliveryOf({ status: "sent", seq: 3 }, 3, true)).toBe("read");
-    expect(deliveryOf({ status: "sent", seq: 3 }, 9, true)).toBe("read");
-  });
-
-  it("never shows an eye in a group", () => {
-    expect(deliveryOf({ status: "sent", seq: 3 }, 99, false)).toBe("sent");
+    expect(deliveryOf({ status: "sent", seq: 3 }, 0)).toBe("sent");
+    expect(deliveryOf({ status: "sent", seq: 3 }, 2)).toBe("sent");
+    expect(deliveryOf({ status: "sent", seq: 3 }, 3)).toBe("read");
+    expect(deliveryOf({ status: "sent", seq: 3 }, 9)).toBe("read");
   });
 
   it("does not treat an unnumbered message as read", () => {
-    expect(deliveryOf({ status: "sent", seq: 0 }, 99, true)).toBe("sent");
+    expect(deliveryOf({ status: "sent", seq: 0 }, 99)).toBe("sent");
   });
 });
 

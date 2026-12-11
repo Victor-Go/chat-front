@@ -810,8 +810,8 @@ export function Conversation() {
                       </button>
                     )}
                     <span>{formatClock(m.time, lang)}</span>
-                    {m.mine && deliveryOf(m, reads[activeConv] ?? 0, !!contact) === "sent" && <Check size={14} aria-label={a.sentLabel} />}
-                    {m.mine && deliveryOf(m, reads[activeConv] ?? 0, !!contact) === "read" && <Eye size={14} aria-label={a.readLabel} />}
+                    {m.mine && deliveryOf(m, reads[activeConv] ?? 0) === "sent" && <Check size={14} aria-label={a.sentLabel} />}
+                    {m.mine && deliveryOf(m, reads[activeConv] ?? 0) === "read" && <Eye size={14} aria-label={a.readLabel} />}
                     {(m.payload?.k === "text" || (m.payload?.k === "voice" && m.payload.voice.id !== "") || (m.payload?.k === "image" && m.payload.image.id !== "")) && (
                       <button
                         type="button"
