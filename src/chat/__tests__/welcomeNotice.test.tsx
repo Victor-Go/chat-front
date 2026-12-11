@@ -20,7 +20,7 @@ describe("the notice after an account is created", () => {
     useChat.setState({ welcome: true });
     render(<WelcomeNotice />);
     expect(screen.getByText("无操作 10 分钟后会自动登出并清空所有信息。")).toBeTruthy();
-    expect(screen.getByText(/关闭标签页就会登出/)).toBeTruthy();
+    expect(screen.getByText(/刷新或关闭标签页也会登出/)).toBeTruthy();
     fireEvent.click(screen.getByText("知道了"));
     expect(useChat.getState().welcome).toBe(false);
     expect(screen.queryByText("请先了解")).toBeNull();

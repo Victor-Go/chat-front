@@ -10,9 +10,6 @@ import type { Lang } from "./i18n";
 
 const NAME = "chat.resume";
 const AAD = utf8("chat/resume/v1");
-/** Activity this close before the page goes away is taken to be the reload itself (F5, pull to refresh, reaching for the button). */
-export const RELOAD_GESTURE_MS = 3000;
-
 export interface Saved {
   token: string;
   box: string;
@@ -20,9 +17,6 @@ export interface Saved {
   lang: Lang;
   last: number;
 }
-
-/** Recent activity times, oldest first: the newest one older than the reload gesture, and everything after it. */
-let recent: number[] = [];
 
 const read = (): Saved | null => {
   try {
@@ -42,7 +36,6 @@ const write = (v: Saved): boolean => {
 };
 
 export function clearSaved(): void {
-  recent = [];
   try {
     window.sessionStorage.removeItem(NAME);
   } catch {
@@ -72,25 +65,11 @@ export async function openResume(key: string, box: string): Promise<Uint8Array> 
   }
 }
 
-export function store(v: Saved): boolean {
-  recent = [v.last];
-  return write(v);
-}
+export const store = (v: Saved): boolean => write(v);
 
 export function noteActivity(now: number): void {
   const v = read();
-  if (!v) return;
-  recent.push(now);
-  while (recent.length > 1 && now - recent[1] >= RELOAD_GESTURE_MS) recent.shift();
-  write({ ...v, last: now });
-}
-
-/** The page is going away: activity in the last moments does not count. */
-export function settleOnLeave(now: number): void {
-  const v = read();
-  if (!v || !recent.length) return;
-  const before = recent.filter((t) => now - t >= RELOAD_GESTURE_MS);
-  write({ ...v, last: before.length ? before[before.length - 1] : recent[0] });
+  if (v) write({ ...v, last: now });
 }
 
 export function updateSaved(p: Partial<Pick<Saved, "idleMinutes" | "lang">>): void {
@@ -99,21 +78,16 @@ export function updateSaved(p: Partial<Pick<Saved, "idleMinutes" | "lang">>): vo
 }
 
 /**
- * What a freshly loaded page may carry on with. Only a reload counts (not a reopened tab or a visit from elsewhere), and only
- * within the idle time; anything else is removed.
+ * What a page that lost its memory may carry on with: after a reload, after a phone browser threw the page away to save memory,
+ * or on coming back from the back/forward cache. Only within the idle time; anything older is removed. sessionStorage belongs to
+ * one tab, so another tab never sees it (a browser may bring it back with a reopened tab).
  */
 export function takeSaved(now: number): { saved: Saved } | { expiredAfter: number } | null {
   const v = read();
   if (!v) return null;
-  const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
-  if (nav?.type !== "reload") {
-    clearSaved();
-    return null;
-  }
   if (now - v.last >= v.idleMinutes * 60_000) {
     clearSaved();
     return { expiredAfter: v.idleMinutes };
   }
-  recent = [v.last];
   return { saved: v };
 }
