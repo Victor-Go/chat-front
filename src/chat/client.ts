@@ -15,7 +15,7 @@ import { downloadBytes, uploadBytes, type UploadTarget } from "./net/blob";
 import { getPreferredWs } from "./net/preferred";
 import { ChatSocket, type Frame } from "./net/socket";
 import { GROUP_MAX, nameText, patch, reset, useChat, type ChatState, type Contact, type Favorite, type Group, type Msg, type RequestItem, type ServerConfig } from "./store";
-import { lockAdmin, unlockedNow } from "./adminLock";
+import { unlockedNow } from "./adminLock";
 import { setLang, useLangStore } from "./lang";
 import { mentionsHandle } from "./mentions";
 import { parseCard, parseRemoved } from "./official";
@@ -26,7 +26,6 @@ import { compressImage, sniffFormat } from "./image";
 import { fitsServer } from "./voice";
 import { canDelete, deletionOff, moderatesGroup, planDeleteBatches } from "./selection";
 import { playVoice, stopVoice, stopVoiceIf } from "./voicePlayer";
-import { clearSaved, isSaved, openResume, sealResume, store as storeResume, takeSaved, updateSaved } from "./resume";
 import { Cancelled, cancelWork, solveInWorkers } from "./workers/client";
 import type { Challenge } from "./workers/solve";
 
@@ -189,7 +188,7 @@ export async function register(handle: string, password: string, inviteCode: str
     at(5)({ step: "create" });
     const session = await api().post<SessionPayload>("/auth/register/finish", { regId: start.regId, registrationRecord: done.registrationRecord, publicKey: identity.publicKey, wrappedMK });
     await establish(session, mk, identity.seed, at(6));
-    patch({ welcome: true, askResume: true });
+    patch({ welcome: true });
   } finally {
     kek?.fill(0);
     flow.wipe();
@@ -213,54 +212,9 @@ export async function login(handle: string, password: string, onProgress: OnProg
     const session = await api().post<SessionPayload>("/auth/login/finish", { loginId: start.loginId, finishLoginRequest: done.finishLoginRequest });
     const mk = await unwrapMasterKey(session.wrappedMK, kek);
     await establish(session, mk, null, onProgress);
-    patch({ askResume: true });
   } finally {
     kek?.fill(0);
     flow.wipe();
-  }
-}
-
-// ---------- staying signed in over a reload ----------
-/** The person said yes: the server gets the key, the tab keeps the sealed master key. */
-export async function keepOverReload(): Promise<void> {
-  const token = s.api?.token;
-  if (!s.api || !s.mk || !token) throw new ApiError(401, "unauthorized");
-  const { idleMinutes } = useChat.getState();
-  const { key, saved } = await sealResume(s.mk, { token, idleMinutes, lang: useLangStore.getState().lang, last: Date.now() });
-  await s.api.post("/session/resume", { key, idleMs: idleMinutes * 60_000 });
-  if (s.api.token !== token) return; // signed out while we waited: keep nothing
-  if (!storeResume(saved)) throw new ApiError(0, "internal");
-}
-
-/** A changed idle time or language is carried along; the server must know the idle time too. */
-useChat.subscribe((now, before) => {
-  if (now.idleMinutes === before.idleMinutes || now.phase !== "ready" || before.phase !== "ready" || !isSaved()) return;
-  void keepOverReload().catch(() => clearSaved());
-});
-useLangStore.subscribe(({ lang }) => updateSaved({ lang }));
-
-/** On page load: signs back in with what this tab kept, if the person chose that and the idle time has not run out. */
-export async function resumeSession(idleNotice: (minutes: number) => string): Promise<void> {
-  if (!s.api || s.api.token || useChat.getState().resuming) return;
-  const found = takeSaved(Date.now());
-  if (!found) return;
-  if ("expiredAfter" in found) return patch({ notice: idleNotice(found.expiredAfter) });
-  const { saved } = found;
-  setLang(saved.lang);
-  patch({ resuming: true, idleMinutes: saved.idleMinutes });
-  try {
-    s.api.token = saved.token;
-    const r = await s.api.get<SessionPayload & { resumeKey: string }>("/session/resume");
-    const mk = await openResume(r.resumeKey, saved.box);
-    patch({ resumedAt: saved.last });
-    await establish({ ...r, sessionToken: saved.token }, mk, null, () => {});
-    lockAdmin(); // the server's management lock may have closed meanwhile: ask for the password again
-  } catch (e) {
-    // No answer (or a busy server) says nothing about the session: keep what is stored, so another reload can try again.
-    const later = e instanceof ApiError && (e.status === 0 || e.status === 429 || e.status >= 500);
-    lock(later ? null : s.lockNotice("expired"), { keepSaved: later });
-  } finally {
-    patch({ resuming: false });
   }
 }
 
@@ -309,15 +263,17 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
     unlockedNow(); // the server opens the management lock at sign-in too
     patch({ phase: "ready" });
   } catch (e) {
-    lock(null, { keepSaved: useChat.getState().resuming });
+    lock(null);
     throw e;
   }
 }
 
-/** Wipes every key and message from memory and returns to the signed-out view. */
-export function lock(notice: string | null = null, { keepSaved = false }: { keepSaved?: boolean } = {}): void {
-  // Every way out forgets what a reload would use; only leaving the page itself keeps it.
-  if (!keepSaved) clearSaved();
+/**
+ * Wipes every key and message from memory and returns to the signed-out view. The session it held is ended on the server too (without waiting,
+ * and also as the page is left): nothing here can use it again, so it must not stay alive for the server's idle time.
+ */
+export function lock(notice: string | null = null): void {
+  if (s.api?.token) s.api.endSession(s.api.token);
   cancelWork();
   callFlow.reset(); // the microphone and the peer connection go with the session
   s.ws?.stop();
@@ -358,6 +314,7 @@ export function lock(notice: string | null = null, { keepSaved = false }: { keep
 export async function logout(): Promise<void> {
   try {
     await s.api?.post("/auth/logout");
+    if (s.api) s.api.token = null; // ended: lock() need not end it again
   } catch {
     /* the session is dropped locally either way */
   }

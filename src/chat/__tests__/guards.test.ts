@@ -35,8 +35,6 @@ describe("static source guard for src/chat", () => {
     const hits = files.flatMap((f) =>
       findForbidden(readFileSync(f, "utf8"))
         .filter((label) => !NETWORK.has(label) && !((label === "replaceState" || label === "pushState") && f === join(chatDir, "route.ts")))
-        // resume.ts alone may use sessionStorage: the opt-in to stay signed in over a reload, which holds nothing that opens by itself.
-        .filter((label) => !(label === "sessionStorage" && f === join(chatDir, "resume.ts")))
         .map((h) => `${relative(srcDir, f)}: ${h}`),
     );
     expect(hits).toEqual([]);

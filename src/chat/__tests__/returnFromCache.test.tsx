@@ -12,13 +12,11 @@ const show = (persisted: boolean) => {
 };
 
 describe("coming back from the back/forward cache", () => {
-  it("wipes, then tries to resume, keeping what the tab stored", () => {
-    const resume = vi.fn();
-    renderHook(() => useReturnFromCache(resume));
-    show(false); // an ordinary load: App resumes by itself
-    expect(resume).not.toHaveBeenCalled();
+  it("wipes whatever is left: the person signs in again", () => {
+    renderHook(() => useReturnFromCache());
+    show(false); // an ordinary load
+    expect(lock).not.toHaveBeenCalled();
     show(true);
-    expect(lock).toHaveBeenCalledWith(null, { keepSaved: true });
-    expect(resume).toHaveBeenCalledOnce();
+    expect(lock).toHaveBeenCalledWith(null);
   });
 });

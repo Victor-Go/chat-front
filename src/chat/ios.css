@@ -535,7 +535,9 @@
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--ch-scrim);
+  -webkit-backdrop-filter: var(--ch-scrim-blur);
+  backdrop-filter: var(--ch-scrim-blur);
 }
 
 .ios-alert {
@@ -545,6 +547,7 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
+  box-shadow: var(--ch-dialog-shadow);
   background: var(--ios-cell);
   color: var(--ios-label);
   text-align: center;

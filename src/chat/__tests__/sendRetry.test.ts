@@ -14,7 +14,7 @@ const { s } = testHooks;
 function setup(post: (path: string, body?: unknown) => unknown = () => ({})) {
   lock(null);
   useChat.setState({ ...initialState, sound: false, phase: "ready", me: { userId: "me", handle: "me", role: "user", publicKey: "" } });
-  const api = { token: "t", base: "http://x", get: vi.fn(async () => ({})), post: vi.fn(async (p: string, b?: unknown) => post(p, b)), put: vi.fn(), del: vi.fn(), request: vi.fn(), onUnauthorized: null } as unknown as Api;
+  const api = { token: "t", base: "http://x", get: vi.fn(async () => ({})), post: vi.fn(async (p: string, b?: unknown) => post(p, b)), put: vi.fn(), del: vi.fn(), request: vi.fn(), endSession: vi.fn(), onUnauthorized: null } as unknown as Api;
   configure(api, null, { notifyTitle: () => "", lockNotice: () => "" });
   s.epochs = toEpochs([{ id: 1, constant: "week_one" }], 1);
   s.groupKeys.set(CONV, new Map([[0, new Uint8Array(32).fill(5)]]));

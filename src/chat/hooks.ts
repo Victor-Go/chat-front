@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { callInProgress, lock, touch } from "./client";
-import { noteActivity } from "./resume";
 import { useChat } from "./store";
 
 /** Anything the user does with the page counts, including swiping. A mouse only counts when it really moves (see MOVE_*). */
@@ -25,8 +24,7 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
       setWarning(false); // signed out (by this timer or any other way): the warning that was up has nothing left to warn about
       return;
     }
-    // After a reload the time runs on from the last activity before it.
-    let last = useChat.getState().resumedAt ?? Date.now();
+    let last = Date.now();
     const limit = idleMinutes * 60_000;
     const check = () => {
       // A voice call is activity: the person is talking, not idle, and signing them out would cut the call.
@@ -37,7 +35,6 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
     };
     const onActivity = () => {
       last = Date.now();
-      noteActivity(last);
       setWarning((w) => (w ? false : w));
       touch();
     };
@@ -76,30 +73,29 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
   return { warning };
 }
 
-/** Leaving the page (bfcache or navigation) wipes every key and message from memory. */
+/** Leaving the page (a reload, closing it, bfcache or navigation) wipes every key and message from memory and ends the session (lock). */
 export function useWipeOnLeave(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
-    const onHide = () => lock(null, { keepSaved: true });
+    const onHide = () => lock(null);
     window.addEventListener("pagehide", onHide);
     return () => window.removeEventListener("pagehide", onHide);
   }, [enabled]);
 }
 
 /**
- * A page that comes back from the back/forward cache starts from nothing: whatever is left is wiped, then `resume` may sign in
- * again with what the tab kept. Always listening, because by then the page is already signed out.
+ * A page that comes back from the back/forward cache starts from nothing: whatever is left is wiped, and the person signs in again.
+ * Always listening, because by then the page is already signed out.
  */
-export function useReturnFromCache(resume: () => void): void {
+export function useReturnFromCache(): void {
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
       if (!e.persisted) return;
-      lock(null, { keepSaved: true });
-      resume();
+      lock(null);
     };
     window.addEventListener("pageshow", onShow);
     return () => window.removeEventListener("pageshow", onShow);
-  }, [resume]);
+  }, []);
 }
 
 /**

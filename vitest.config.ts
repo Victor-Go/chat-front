@@ -8,8 +8,8 @@ export default mergeConfig(
       globals: true,
       environment: 'jsdom',
       setupFiles: './src/test/setup.ts',
-      // other sessions' working copies live under .claude/worktrees; their tests are not this project's
-      exclude: [...configDefaults.exclude, '.claude/**'],
+      // hidden folders at the top (tool settings, nested git worktrees) hold no tests of this project
+      exclude: [...configDefaults.exclude, '.*/**'],
     },
   })
 )

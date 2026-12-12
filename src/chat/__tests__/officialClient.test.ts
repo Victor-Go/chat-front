@@ -28,7 +28,7 @@ type Handler = (path: string, body?: unknown) => unknown;
 function fakeApi(get: Handler = () => ({}), post: Handler = () => ({})) {
   const g = vi.fn(async (path: string) => get(path));
   const p = vi.fn(async (path: string, body?: unknown) => post(path, body));
-  const api = { token: "t", base: "http://x", get: g, post: p, put: vi.fn(), del: vi.fn(), request: vi.fn(), onUnauthorized: null } as unknown as Api;
+  const api = { token: "t", base: "http://x", get: g, post: p, put: vi.fn(), del: vi.fn(), request: vi.fn(), endSession: vi.fn(), onUnauthorized: null } as unknown as Api;
   configure(api, null, { notifyTitle: () => "", lockNotice: () => "" });
   return { get: g, post: p };
 }

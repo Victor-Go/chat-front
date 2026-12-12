@@ -111,6 +111,27 @@ export class Api {
     return json as T;
   }
 
+  /**
+   * `POST /auth/logout` for this token, without waiting for the answer and without the 401 handling: for a page that has just locked or is
+   * being left. `keepalive` lets it outlive the page where the browser allows that. Nothing depends on it arriving: the server's idle time
+   * ends the session anyway.
+   */
+  endSession(token: string): void {
+    try {
+      void fetch(this.base + "/auth/logout", {
+        method: "POST",
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        keepalive: true,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: "{}",
+      }).catch(() => {});
+    } catch {
+      /* no fetch here: the session ends at its idle time */
+    }
+  }
+
   get = <T>(path: string) => this.request<T>("GET", path);
   post = <T>(path: string, body: unknown = {}) => this.request<T>("POST", path, body);
   put = <T>(path: string, body: unknown) => this.request<T>("PUT", path, body);

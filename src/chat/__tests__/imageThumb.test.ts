@@ -37,7 +37,7 @@ async function signedIn(post: (path: string, body?: unknown) => unknown, get: (p
     if (path === "/messages") return { seq: 1 };
     return post(path, body);
   });
-  const api = { token: "t", base: "http://x", get: g, post: p, put: vi.fn(async () => ({ version: 1 })), del: vi.fn(), request: vi.fn(), onUnauthorized: null } as unknown as Api;
+  const api = { token: "t", base: "http://x", get: g, post: p, put: vi.fn(async () => ({ version: 1 })), del: vi.fn(), request: vi.fn(), endSession: vi.fn(), onUnauthorized: null } as unknown as Api;
   configure(api, null, { notifyTitle: () => "", lockNotice: () => "" });
   useChat.setState({ ...initialState, sound: false, phase: "ready", me: { userId: ME, handle: "me", role: "user", publicKey: "" } });
   await refreshEpochs();

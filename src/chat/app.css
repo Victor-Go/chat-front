@@ -463,11 +463,17 @@ textarea:disabled {
 
 :root {
   --ch-gold: #d99a0b;
+  /* One look for every dialog that blocks the page (Modal in ui.tsx, Alert in ios.tsx): a blurred veil behind, a shadow on the card. */
+  --ch-scrim: rgba(255, 255, 255, 0.45);
+  --ch-scrim-blur: blur(7px);
+  --ch-dialog-shadow: 0 12px 40px rgba(15, 20, 25, 0.22), 0 2px 8px rgba(15, 20, 25, 0.12);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --ch-gold: #f2b632;
+    --ch-scrim: rgba(0, 0, 0, 0.5);
+    --ch-dialog-shadow: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -752,7 +758,9 @@ textarea:disabled {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--ch-scrim);
+  -webkit-backdrop-filter: var(--ch-scrim-blur);
+  backdrop-filter: var(--ch-scrim-blur);
   display: grid;
   place-items: center;
   padding: 16px;
@@ -765,6 +773,7 @@ textarea:disabled {
   overflow-y: auto;
   background: var(--ch-card);
   border-radius: 16px;
+  box-shadow: var(--ch-dialog-shadow);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -1869,15 +1878,3 @@ section > .ch-primary {
 .ch-call-hear { border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; cursor: pointer; }
 .ch-call-person-remove, .ch-call-endall { border: 1px solid currentColor; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 13px; padding: 4px 12px; cursor: pointer; }
 .ch-call-warn { font-size: 13px; text-align: center; padding: 6px 10px; border-radius: 10px; background: rgba(255, 170, 0, 0.16); }
-
-/* While a reloaded page is getting its sign-in back. */
-.ch-resuming {
-  display: grid;
-  place-items: center;
-  min-height: 60vh;
-}
-
-/* "Stay signed in" is the less careful choice, so it is red; "Don't stay" is the ordinary blue button. */
-.ch-primary.ch-primary-red {
-  background: var(--ch-bad);
-}

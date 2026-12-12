@@ -41,7 +41,7 @@ function fakeApi(): { post: ReturnType<typeof vi.fn>; del: ReturnType<typeof vi.
   const get = vi.fn(async (path: string) => (path === "/contacts" ? { contacts: [] } : { requests: [] }));
   const post = vi.fn(async () => ({}));
   const del = vi.fn(async () => ({}));
-  const api = { token: "t", base: "http://x", get, post, put: vi.fn(), del, request: vi.fn(), onUnauthorized: null } as unknown as Api;
+  const api = { token: "t", base: "http://x", get, post, put: vi.fn(), del, request: vi.fn(), endSession: vi.fn(), onUnauthorized: null } as unknown as Api;
   configure(api, null, { notifyTitle: () => "", lockNotice: () => "" });
   return { post, del, get };
 }

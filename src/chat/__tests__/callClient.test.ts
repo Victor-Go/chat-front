@@ -5,7 +5,7 @@ import { initialState, useChat } from "../store";
 
 function fakeApi(me: Record<string, unknown>) {
   const get = vi.fn(async () => ({ userId: "me", handle: "me", role: "user", config: me }));
-  const api = { token: "t", base: "http://x", get, post: vi.fn(), put: vi.fn(), del: vi.fn(), request: vi.fn(), onUnauthorized: null } as unknown as Api;
+  const api = { token: "t", base: "http://x", get, post: vi.fn(), put: vi.fn(), del: vi.fn(), request: vi.fn(), endSession: vi.fn(), onUnauthorized: null } as unknown as Api;
   configure(api, null, { notifyTitle: () => "", lockNotice: () => "" });
 }
 
