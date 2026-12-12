@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NotebookPanel } from "../components/NotebookPanel";
 import { NOTE_TOAST_MS } from "../notebook";
-import { NOTE_PLAIN_MAX, notePlainSize, openNote, sealNote } from "../crypto/notebook";
+import { NOTE_TEXT_MAX, clipNote, noteTextSize, openNote, sealNote } from "../crypto/notebook";
 import { setLang } from "../lang";
 import { ApiError } from "../net/api";
 import { initialState, patch, useChat, type Contact } from "../store";
@@ -14,36 +14,40 @@ const KEY = new Uint8Array(32).fill(7);
 const CONV = "conv1";
 const contact: Contact = { userId: "peer", handle: "peer", role: "user", convId: CONV, key: KEY };
 
-describe("the sealing of a page", () => {
-  it("opens only as the page it was sealed for", async () => {
-    const ct = await sealNote(KEY, CONV, 3, { title: "标题", text: "内容", editedAt: 5 });
-    expect(await openNote(KEY, CONV, 3, ct)).toEqual({ title: "标题", text: "内容", editedAt: 5 });
+describe("the sealing of the text", () => {
+  it("opens only as the chat and version it was sealed for", async () => {
+    const ct = await sealNote(KEY, CONV, 3, "内容");
+    expect(await openNote(KEY, CONV, 3, ct)).toBe("内容");
     await expect(openNote(KEY, CONV, 2, ct)).rejects.toThrow(); // an older version
     await expect(openNote(KEY, "conv2", 3, ct)).rejects.toThrow(); // another chat
     await expect(openNote(new Uint8Array(32), CONV, 3, ct)).rejects.toThrow(); // another key
   });
 
-  it("is base64url and a full page stays under the server's 6000 characters", async () => {
-    const text = "汉".repeat(1300); // 3 bytes each
-    expect(notePlainSize("", text)).toBeLessThanOrEqual(NOTE_PLAIN_MAX);
-    const ct = await sealNote(KEY, CONV, 1, { title: "", text, editedAt: Date.now() });
-    expect(ct).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(ct.length).toBeLessThanOrEqual(6000);
+  it("seals the text itself: no wrapper, so an empty text is 0 characters", async () => {
+    expect(noteTextSize("")).toBe(0);
+    expect(await openNote(KEY, CONV, 1, await sealNote(KEY, CONV, 1, ""))).toBe("");
   });
 
-  it("counts bytes, not characters", () => {
-    expect(notePlainSize("", "汉".repeat(1400))).toBeGreaterThan(NOTE_PLAIN_MAX);
-    expect(notePlainSize("", "a".repeat(1400))).toBeLessThan(NOTE_PLAIN_MAX);
-    expect(notePlainSize("", "\n".repeat(2100))).toBeGreaterThan(NOTE_PLAIN_MAX); // an escaped newline is two bytes
+  it("the limit is 1024 characters: a Chinese character or an emoji counts as one", async () => {
+    expect(NOTE_TEXT_MAX).toBe(1024);
+    expect(noteTextSize("你好👍a")).toBe(4);
+    expect(Array.from(clipNote("汉".repeat(1100))).length).toBe(1024);
+    await expect(sealNote(KEY, CONV, 1, "汉".repeat(1024))).resolves.toBeTruthy();
+    await expect(sealNote(KEY, CONV, 1, "汉".repeat(1025))).rejects.toThrow();
   });
 
-  it("refuses to seal more than the limit", async () => {
-    await expect(sealNote(KEY, CONV, 1, { title: "", text: "汉".repeat(1400), editedAt: 1 })).rejects.toThrow();
+  it("a full Chinese text is about 4150 characters sealed, a full emoji text the most (5522), both under the server's 5600", async () => {
+    const zh = await sealNote(KEY, CONV, 1, "汉".repeat(1024));
+    const emoji = await sealNote(KEY, CONV, 1, "👍".repeat(1024));
+    expect(zh).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(zh.length).toBe(4156);
+    expect(emoji.length).toBe(5522);
+    expect(emoji.length).toBeLessThanOrEqual(5600);
   });
 });
 
 describe("the notebook in the contact panel", () => {
-  const seal = (version: number, text: string) => sealNote(KEY, CONV, version, { title: "", text, editedAt: 1_700_000_000_000 });
+  const seal = (version: number, text: string) => sealNote(KEY, CONV, version, text);
   beforeEach(async () => {
     setLang("zh");
     Object.values(api).forEach((f) => f.mockReset());
@@ -108,17 +112,18 @@ describe("the notebook in the contact panel", () => {
     const [path, body] = api.put.mock.calls[0] as [string, { baseVersion: number; ct: string }];
     expect(path).toBe(`/notes/${CONV}`);
     expect(body.baseVersion).toBe(2);
-    expect((await openNote(KEY, CONV, 3, body.ct)).text).toBe("牛奶和鸡蛋");
+    expect(await openNote(KEY, CONV, 3, body.ct)).toBe("牛奶和鸡蛋");
     await waitFor(() => expect(api.del).toHaveBeenCalledWith(`/notes/${CONV}/lock`));
   });
 
-  it("a text over the limit cannot be saved (bytes, not characters)", async () => {
+  it("more than the limit is cut to 1024 characters, and the counter counts characters", async () => {
     render(<NotebookPanel contact={contact} />);
     await screen.findByText("牛奶、鸡蛋");
     fireEvent.click(screen.getByText("修改"));
     await screen.findByText("保存");
-    fireEvent.change(screen.getByLabelText("共享笔记本", { selector: "textarea" }), { target: { value: "汉".repeat(1400) } });
-    expect((screen.getByText("保存") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("共享笔记本", { selector: "textarea" }), { target: { value: "汉".repeat(1100) } });
+    expect(screen.getByText("1024 / 1024")).toBeTruthy(); // the text field keeps 1024 characters
+    expect((screen.getByText("保存") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("when the other person holds the lock the edit does not start and says why", async () => {

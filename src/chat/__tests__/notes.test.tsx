@@ -39,6 +39,26 @@ describe("notes in the favourites", () => {
   });
 });
 
+describe("the count of characters in a note", () => {
+  it("starts at 0, counts characters (a Chinese character or an emoji is one), and stops at the limit", () => {
+    render(<MePage />);
+    fireEvent.click(screen.getByLabelText("Write a note"));
+    expect(screen.getByText("0 / 1024")).toBeTruthy();
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "你好👍a" } });
+    expect(screen.getByText("4 / 1024")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "x".repeat(1100) } });
+    expect(screen.getByText("1024 / 1024")).toBeTruthy();
+  });
+
+  it("an edited note starts at the length of its text", () => {
+    useChat.setState({ favorites: [{ id: "note-a1", conv: "", from: "vera", text: "mine", time: 1, savedAt: 1, gen: 1, kind: "note" as const }] });
+    render(<MePage />);
+    fireEvent.click(screen.getByText("Edit"));
+    expect(screen.getByText("4 / 1024")).toBeTruthy();
+  });
+});
+
 describe("editing notes", () => {
   const favs = [
     { id: "note-a1", conv: "", from: "vera", text: "mine", time: 1, savedAt: 1, gen: 1, kind: "note" as const },

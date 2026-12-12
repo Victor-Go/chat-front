@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../net/api";
 import { errorOf } from "../i18nApp";
 import { NOTE_RENEW_MS, NOTE_TOAST_MS, loadNotebook, openStored, releaseNoteLock, saveNote, takeNoteLock, type NoteLock, type NoteView } from "../notebook";
-import { NOTE_PLAIN_MAX, notePlainSize } from "../crypto/notebook";
+import { NOTE_TEXT_MAX, clipNote, noteTextSize } from "../crypto/notebook";
 import { useChat, type Contact } from "../store";
 import { useLang } from "../useChat";
 import { ConfirmModal } from "./ui";
@@ -109,7 +109,7 @@ export function NotebookPanel({ contact }: { contact: Contact }) {
     try {
       await takeNoteLock(conv);
       holding.current = true;
-      setEditing({ version: page?.version ?? 0, text: page?.plain?.text ?? "" });
+      setEditing({ version: page?.version ?? 0, text: page?.text ?? "" });
     } catch (e) {
       setError(errorOf(a, e));
       if (e instanceof ApiError && e.code === "conflict" && e.extra.reason === "locked" && typeof e.extra.expiresAt === "number") {
@@ -120,17 +120,16 @@ export function NotebookPanel({ contact }: { contact: Contact }) {
     }
   };
 
-  const size = editing ? notePlainSize("", editing.text) : 0;
-  const tooBig = size > NOTE_PLAIN_MAX;
+  const size = editing ? noteTextSize(editing.text) : 0;
 
   const save = async (base?: number) => {
-    if (!editing || !key || busy || tooBig) return;
+    if (!editing || !key || busy) return;
     setBusy(true);
     setError(null);
     try {
       await takeNoteLock(conv); // renews (or, after a lapse, takes it again) before the write
       holding.current = true;
-      await saveNote(key, conv, base ?? editing.version, { title: "", text: editing.text, editedAt: Date.now() });
+      await saveNote(key, conv, base ?? editing.version, editing.text);
       await stopEdit();
     } catch (e) {
       if (e instanceof ApiError && e.code === "conflict" && typeof e.extra.version === "number" && typeof e.extra.ct === "string") {
@@ -153,8 +152,8 @@ export function NotebookPanel({ contact }: { contact: Contact }) {
   const takeTheirs = async () => {
     if (!conflict || !key) return;
     try {
-      const p = await openStored(key, conv, conflict.version, conflict.ct);
-      setEditing({ version: conflict.version, text: p.text });
+      const text = await openStored(key, conv, conflict.version, conflict.ct);
+      setEditing({ version: conflict.version, text });
     } catch (e) {
       setError(errorOf(a, e));
     }
@@ -175,15 +174,15 @@ export function NotebookPanel({ contact }: { contact: Contact }) {
       {error && <div className="ch-notice">{error}</div>}
       {editing ? (
         <>
-          <textarea className="ch-input ch-note-box" value={editing.text} disabled={busy} data-autofocus aria-label={n.title} onChange={(e) => setEditing({ ...editing, text: e.target.value })} />
+          <textarea className="ch-input ch-note-box" value={editing.text} disabled={busy} data-autofocus aria-label={n.title} onChange={(e) => setEditing({ ...editing, text: clipNote(e.target.value) })} />
           <div className="ch-note-foot">
-            <span className="ch-label" style={tooBig ? { color: "#d33" } : undefined}>
-              {n.size(size, NOTE_PLAIN_MAX)}
+            <span className="ch-label">
+              {size} / {NOTE_TEXT_MAX}
             </span>
             <button type="button" className="ch-secondary" disabled={busy} onClick={() => void stopEdit()}>
               {n.cancel}
             </button>
-            <button type="button" className="ch-primary" disabled={busy || tooBig} onClick={() => void save()}>
+            <button type="button" className="ch-primary" disabled={busy} onClick={() => void save()}>
               {n.save}
             </button>
           </div>
@@ -191,7 +190,7 @@ export function NotebookPanel({ contact }: { contact: Contact }) {
       ) : (
         <>
           <div className="ch-input ch-note-box ch-note-read" aria-label={n.title}>
-            {page === undefined ? n.loading : page === null || !page.plain?.text ? <span className="ch-label">{page?.plain === null ? n.unreadable : n.empty}</span> : page.plain.text}
+            {page === undefined ? n.loading : page === null || !page.text ? <span className="ch-label">{page?.text === null ? n.unreadable : n.empty}</span> : page.text}
           </div>
           <div className="ch-note-foot">
             <button type="button" className="ch-secondary" disabled={busy || otherHolds || !key || page === undefined} onClick={() => void startEdit()}>

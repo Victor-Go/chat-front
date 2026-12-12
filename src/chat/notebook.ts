@@ -1,6 +1,6 @@
 import { CipherError } from "../lib/crypto/encoding";
 import { rawApi } from "./client";
-import { openNote, sealNote, type NotePlain } from "./crypto/notebook";
+import { openNote, sealNote } from "./crypto/notebook";
 
 // The shared notebook of a 1:1 chat (protocol 9c of the chat server): one text. One request per action, the sealing and opening here.
 
@@ -14,8 +14,8 @@ export interface NoteView {
   by: string;
   /** Server time of the save, ms. */
   at: number;
-  /** null: it cannot be opened (damaged, or sealed under another key). */
-  plain: NotePlain | null;
+  /** The text; null: it cannot be opened (damaged, or sealed under another key). */
+  text: string | null;
 }
 
 export interface NoteLock {
@@ -34,13 +34,13 @@ interface WireNote {
 export async function loadNotebook(key: Uint8Array, conv: string): Promise<{ note: NoteView | null; lock: NoteLock | null }> {
   const r = await rawApi().get<{ note: WireNote | null; lock: NoteLock | null }>(`/notes?conv=${encodeURIComponent(conv)}`);
   if (!r.note) return { note: null, lock: r.lock ?? null };
-  let plain: NotePlain | null = null;
+  let text: string | null = null;
   try {
-    plain = await openNote(key, conv, r.note.version, r.note.ct);
+    text = await openNote(key, conv, r.note.version, r.note.ct);
   } catch (e) {
     if (!(e instanceof CipherError)) throw e;
   }
-  return { note: { version: r.note.version, by: r.note.by, at: r.note.at, plain }, lock: r.lock ?? null };
+  return { note: { version: r.note.version, by: r.note.by, at: r.note.at, text }, lock: r.lock ?? null };
 }
 
 /** Takes the edit lock or renews it (the other person holding it is a 409 `locked`). Returns when it ends unless renewed. */
@@ -56,10 +56,10 @@ export const releaseNoteLock = async (conv: string): Promise<void> => {
 };
 
 /** Saves the text at `baseVersion` (0 for the first save). A 409 `conflict` carries the stored `version` and `ct`. */
-export async function saveNote(key: Uint8Array, conv: string, baseVersion: number, plain: NotePlain): Promise<number> {
-  const ct = await sealNote(key, conv, baseVersion + 1, plain);
+export async function saveNote(key: Uint8Array, conv: string, baseVersion: number, text: string): Promise<number> {
+  const ct = await sealNote(key, conv, baseVersion + 1, text);
   return (await rawApi().put<{ version: number }>(`/notes/${encodeURIComponent(conv)}`, { baseVersion, ct })).version;
 }
 
 /** Opens the text a 409 conflict answered with (the stored one). */
-export const openStored = (key: Uint8Array, conv: string, version: number, ct: string): Promise<NotePlain> => openNote(key, conv, version, ct);
+export const openStored = (key: Uint8Array, conv: string, version: number, ct: string): Promise<string> => openNote(key, conv, version, ct);

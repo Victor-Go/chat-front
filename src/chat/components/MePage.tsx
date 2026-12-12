@@ -46,6 +46,9 @@ function NoteForm({ onDone, initial, id }: { onDone: () => void; initial?: strin
           <button type="button" className="ios-link" disabled={busy} onClick={onDone}>
             {a.cancel}
           </button>
+          <span className="ios-note-count" aria-live="off">
+            {Array.from(text).length} / {NOTE_MAX}
+          </span>
           <button type="button" className="ios-link" disabled={busy || !text.trim()} aria-busy={busy} onClick={() => void save()}>
             {a.noteSave}
           </button>
