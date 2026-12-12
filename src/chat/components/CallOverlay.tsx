@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Lock, Mic, MicOff, Phone, PhoneOff, UserPlus } from "lucide-react";
-import { canChooseOutput, keepScreenAwake, listOutputs, onOutputsChange, sendOutputTo, type Output } from "../callDevice";
+import { Lock, Mic, MicOff, Phone, PhoneOff, UserPlus, Volume2 } from "lucide-react";
+import { LOUD_DEFAULT, LOUD_MAX, LOUD_MIN, PHONE_WIDTH, boostVoice, canBoost, canChooseOutput, keepScreenAwake, listOutputs, onOutputsChange, sendOutputTo, type Output } from "../callDevice";
 import { addToCall, answerCall, declineCall, endCallForAll, hangUpCall, removeFromCall, setCallMuted } from "../client";
 import { CALL_MAX_PEOPLE, contactLabel, useChat, type CallMember } from "../store";
 import { useLang } from "../useChat";
@@ -21,6 +21,21 @@ function Elapsed({ since }: { since: number }) {
 
 /** A phone or a tablet: a finger is its pointer. */
 const onPhone = (): boolean => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+
+/** Is the page phone-sized right now? Follows the window as it is resized or turned. */
+function usePhoneSize(): boolean {
+  const query = () => typeof window.matchMedia === "function" && window.matchMedia(PHONE_WIDTH).matches;
+  const [narrow, setNarrow] = useState(query);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(PHONE_WIDTH);
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
 
 /** The card keeps this much from the window's edges when it is moved (px), and an arrow key moves it this far. */
 const EDGE = 8;
@@ -78,7 +93,7 @@ function useMovable(active: boolean) {
 }
 
 /** One person's voice, played from a hidden <audio> element (a call of several people has one each). */
-function MemberAudio({ stream, outputId }: { stream: MediaStream | null; outputId: string }) {
+function MemberAudio({ stream, outputId, loud }: { stream: MediaStream | null; outputId: string; loud: number }) {
   const { a } = useLang();
   const audio = useRef<HTMLAudioElement>(null);
   const [blocked, setBlocked] = useState(false);
@@ -97,6 +112,28 @@ function MemberAudio({ stream, outputId }: { stream: MediaStream | null; outputI
   useEffect(() => {
     if (outputId && audio.current) void sendOutputTo(audio.current, outputId);
   }, [outputId, stream]);
+  // Hands-free: the element is muted and the same voice is played again through a gain stage; `loud` is 0 when it is off.
+  const boost = useRef<ReturnType<typeof boostVoice> | null>(null);
+  const on = loud > 0 && !!stream;
+  useEffect(() => {
+    const el = audio.current;
+    if (!on || !el || !stream) return;
+    el.muted = true;
+    try {
+      boost.current = boostVoice(stream, loud);
+    } catch {
+      el.muted = false; // no Web Audio here: the voice stays as it was
+    }
+    return () => {
+      boost.current?.stop();
+      boost.current = null;
+      el.muted = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `loud` only moves the gain (next effect); a new graph is for a new stream or on/off
+  }, [on, stream]);
+  useEffect(() => {
+    if (loud > 0) boost.current?.setGain(loud);
+  }, [loud]);
   return (
     <>
       <audio ref={audio} autoPlay playsInline />
@@ -127,6 +164,12 @@ export function CallOverlay() {
   const [asking, setAsking] = useState("");
   const [outputs, setOutputs] = useState<Output[]>([]);
   const [outputId, setOutputId] = useState("");
+  // Hands-free (a louder voice): only on a phone-sized page, and it turns itself off when the page grows wider or the call ends.
+  const narrow = usePhoneSize();
+  const [handsFree, setHandsFree] = useState(false);
+  const [level, setLevel] = useState(LOUD_DEFAULT);
+  const canLoud = live && narrow && canBoost();
+  const loud = handsFree && canLoud ? level : 0;
   const movable = useMovable(!!call);
   useEffect(() => {
     if (!live) {
@@ -144,6 +187,9 @@ export function CallOverlay() {
       stop();
     };
   }, [live]);
+  useEffect(() => {
+    if (!canLoud) setHandsFree(false);
+  }, [canLoud]);
   useEffect(() => {
     if (!call) {
       setAdding(false);
@@ -191,7 +237,7 @@ export function CallOverlay() {
     <div className="ch-call" role="dialog" aria-modal="false" aria-label={a.call.title} data-phase={call.phase} style={movable.style}>
       <button type="button" className="ch-call-grip" aria-label={a.call.move} {...movable.grip} />
       {members.map((m) => (
-        <MemberAudio key={m.userId} stream={m.stream} outputId={outputId} />
+        <MemberAudio key={m.userId} stream={m.stream} outputId={outputId} loud={loud} />
       ))}
       {locked && live && (
         <div className="ch-call-lock">
@@ -244,6 +290,12 @@ export function CallOverlay() {
           ))}
         </select>
       )}
+      {handsFree && canLoud && (
+        <label className="ch-call-loud">
+          <span>{a.call.handsFreeLevel}</span>
+          <input type="range" min={LOUD_MIN} max={LOUD_MAX} step={0.1} value={level} aria-label={a.call.handsFreeLevel} onChange={(e) => setLevel(Number(e.target.value))} />
+        </label>
+      )}
       {adding && canAdd && (
         <div className="ch-call-picker" role="menu" aria-label={a.call.addTitle}>
           {candidates.map((c) => (
@@ -281,6 +333,11 @@ export function CallOverlay() {
         {(call.phase === "connecting" || call.phase === "active") && (
           <button type="button" className="ch-call-btn" aria-label={call.muted ? a.call.unmute : a.call.mute} aria-pressed={call.muted} onClick={() => setCallMuted(!call.muted)}>
             {call.muted ? <MicOff size={24} /> : <Mic size={24} />}
+          </button>
+        )}
+        {canLoud && (
+          <button type="button" className="ch-call-btn" aria-label={a.call.handsFree} aria-pressed={handsFree} onClick={() => setHandsFree((v) => !v)}>
+            <Volume2 size={24} />
           </button>
         )}
         {canAdd && (

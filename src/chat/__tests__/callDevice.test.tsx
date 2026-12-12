@@ -172,6 +172,60 @@ describe("the call screen", () => {
   });
 });
 
+describe("hands-free", () => {
+  const live: CallView = { id: "k", userId: "bob", dir: "out", phase: "active", muted: false, startedAt: 1, members: [] };
+  /** A matchMedia whose "(max-width: 640px)" answer the test changes: `set(false)` is the page growing wide. */
+  function width(initial: boolean) {
+    let narrow = initial;
+    const subs = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      get matches() {
+        return q.includes("max-width") ? narrow : false;
+      },
+      addEventListener: (_: string, f: () => void) => subs.add(f),
+      removeEventListener: (_: string, f: () => void) => subs.delete(f),
+    }));
+    return (v: boolean) => {
+      narrow = v;
+      act(() => subs.forEach((f) => f()));
+    };
+  }
+  beforeEach(() => {
+    setLang("en");
+    vi.stubGlobal("navigator", { wakeLock: { request: async () => ({ release: async () => {} }) } });
+    useChat.setState({ ...initialState, phase: "ready", contacts: [{ userId: "bob", handle: "bob", role: "user", convId: "c", key: null }], call: live });
+  });
+
+  it("is offered only on a phone-sized page, and a wide page has none", () => {
+    vi.stubGlobal("AudioContext", class { createGain() {} createMediaStreamSource() {} });
+    (AudioContext.prototype as unknown as { createGain: () => void }).createGain = () => {};
+    (AudioContext.prototype as unknown as { createMediaStreamSource: () => void }).createMediaStreamSource = () => {};
+    width(false);
+    const wide = render(<CallOverlay />);
+    expect(screen.queryByLabelText("Hands-free (louder)")).toBeNull();
+    wide.unmount();
+    width(true);
+    render(<CallOverlay />);
+    expect(screen.getByLabelText("Hands-free (louder)")).toBeTruthy();
+  });
+
+  it("turns itself off when the page grows wide, and starts off again when it is narrow again", () => {
+    vi.stubGlobal("AudioContext", class {});
+    (AudioContext.prototype as unknown as { createGain: () => void }).createGain = () => {};
+    (AudioContext.prototype as unknown as { createMediaStreamSource: () => void }).createMediaStreamSource = () => {};
+    const set = width(true);
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByLabelText("Hands-free (louder)"));
+    expect(screen.getByLabelText("Hands-free (louder)").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText("Volume")).toBeTruthy();
+    set(false);
+    expect(screen.queryByLabelText("Hands-free (louder)")).toBeNull();
+    expect(screen.queryByLabelText("Volume")).toBeNull();
+    set(true);
+    expect(screen.getByLabelText("Hands-free (louder)").getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
 describe("the hold ratio", () => {
   it("the press grows at 1 / HOLD_MS and drops to 0 when let go; the ring eases towards it", () => {
     const a = stepHold(EMPTY, HOLD_MS / 4, true);

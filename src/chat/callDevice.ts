@@ -91,3 +91,56 @@ export function onOutputsChange(fn: () => void): () => void {
   md.addEventListener("devicechange", fn);
   return () => md.removeEventListener("devicechange", fn);
 }
+
+/** The page counts as a phone's when it is this narrow; hands-free is offered only then, and drops out when the page grows wider. */
+export const PHONE_WIDTH = "(max-width: 640px)";
+/** How much louder hands-free makes the voice: the slider's ends and where it starts. */
+export const LOUD_MIN = 1;
+export const LOUD_MAX = 3;
+export const LOUD_DEFAULT = 1.5;
+
+/** Can the page make the voice louder than the browser plays it? (Web Audio, in every current phone browser.) */
+export function canBoost(): boolean {
+  return typeof AudioContext !== "undefined" && typeof AudioContext.prototype.createGain === "function" && typeof AudioContext.prototype.createMediaStreamSource === "function";
+}
+
+let boostContext: AudioContext | null = null;
+
+export interface Boost {
+  setGain(gain: number): void;
+  stop(): void;
+}
+
+/**
+ * Plays `stream` through a gain stage (1 = as it is, up to LOUD_MAX) and a compressor that keeps a loud voice from clipping. The caller mutes the
+ * <audio> element that holds the stream (it must stay attached, or some browsers send no sound to Web Audio) and calls `stop` to hand the sound back.
+ * Call it from a tap: a browser starts audio only after one. Nothing is stored.
+ */
+export function boostVoice(stream: MediaStream, gain: number): Boost {
+  if (!boostContext || boostContext.state === "closed") boostContext = new AudioContext();
+  const ctx = boostContext;
+  void ctx.resume().catch(() => {});
+  const source = ctx.createMediaStreamSource(stream);
+  const amp = ctx.createGain();
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -10;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.25;
+  const set = (g: number) => {
+    amp.gain.value = Math.min(LOUD_MAX, Math.max(LOUD_MIN, g));
+  };
+  set(gain);
+  source.connect(amp);
+  amp.connect(limiter);
+  limiter.connect(ctx.destination);
+  return {
+    setGain: set,
+    stop: () => {
+      source.disconnect();
+      amp.disconnect();
+      limiter.disconnect();
+    },
+  };
+}

@@ -1644,7 +1644,9 @@ section > .ch-primary {
 }
 .ch-call-actions {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px 20px;
   margin-top: 8px;
 }
 .ch-call-btn {
@@ -1681,6 +1683,17 @@ section > .ch-primary {
   border: 1px solid var(--ch-line);
   background: var(--ch-bg);
   color: var(--ch-fg);
+}
+.ch-call-loud {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  color: var(--ch-muted);
+}
+.ch-call-loud input {
+  flex: 1;
+  min-width: 0;
 }
 /* Locked: a black cover over everything, so a cheek or a pocket cannot hang up. Only the hold target (HoldToUnlock), pressed for three seconds, lets go. */
 .ch-call-lock {
