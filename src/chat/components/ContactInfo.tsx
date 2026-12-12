@@ -7,6 +7,7 @@ import { contactLabel, useChat, type Contact } from "../store";
 import { NICK_MAX, cleanNick } from "../validation";
 import { useLang } from "../useChat";
 import { useCan } from "../store";
+import { NotebookPanel } from "./NotebookPanel";
 import { SendCardModal } from "./SendCardModal";
 import { AliasEditor } from "./AliasEditor";
 import { Avatar, ConfirmModal, Modal, TitleBadge } from "./ui";
@@ -81,6 +82,7 @@ export function ContactInfo({ contact, onClose }: { contact: Contact; onClose: (
           </button>
         </label>
       )}
+      {contact.key && !contact.deleted && <NotebookPanel contact={contact} />}
       {canAlias && <AliasEditor userId={contact.userId} initial={contact.alias ?? ""} />}
       <div className="ch-actions-col">
         {canSendCard && contact.role !== "admin" && (

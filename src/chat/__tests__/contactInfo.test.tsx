@@ -92,7 +92,7 @@ describe("sending a contact card from the contact's info panel", () => {
     api.post.mockResolvedValue({});
     fireEvent.click(screen.getByText("发送"));
     await waitFor(() => expect(lookupUser).toHaveBeenCalledWith("bob", expect.any(Function)));
-    expect(api.get).not.toHaveBeenCalled(); // no candidate search
+    expect(api.get.mock.calls.filter(([path]) => !String(path).startsWith("/notes"))).toEqual([]); // no candidate search (the notebook reads its own page)
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/cards", { recipientId: "peer", subjectId: "u2", expiresInDays: 3 }));
     await screen.findByText(/已把 @bob 的名片发给 @peer/);
   });

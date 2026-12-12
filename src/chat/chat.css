@@ -316,3 +316,45 @@ label {
   border-radius: 12px;
   border: 1px solid var(--ch-warn);
 }
+
+/* The shared notebook of a 1:1 chat: one page, 200 px high, in the contact's info panel. */
+.ch-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+}
+.ch-note-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 1.4em;
+}
+.ch-note-toast {
+  font-size: 0.85em;
+  color: var(--ch-accent, #4aa3ff);
+}
+.ch-note-busy {
+  margin-left: auto;
+}
+.ch-note-box {
+  box-sizing: border-box;
+  width: 100%;
+  height: 200px;
+  resize: none;
+  font: inherit;
+  overflow-y: auto;
+}
+.ch-note-read {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ch-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ch-note-foot .ch-label {
+  margin-right: auto;
+}

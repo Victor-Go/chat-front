@@ -1530,6 +1530,12 @@ export async function onFrame(f: Frame): Promise<void> {
     }
     else if (kind === "group_event" || kind === "group_deleted") await refreshGroups().catch(() => {});
     else if (kind === "admins") await refreshAdmins().catch(() => {});
+    else if (kind === "note" && typeof f.conv === "string") {
+      patch({ noteEvent: { conv: f.conv, n: (useChat.getState().noteEvent?.n ?? 0) + 1 } });
+    } else if (kind === "note_lock" && typeof f.conv === "string") {
+      const locks = useChat.getState().noteLocks;
+      patch({ noteLocks: { ...locks, [f.conv]: typeof f.holder === "string" && typeof f.expiresAt === "number" ? { holder: f.holder, expiresAt: f.expiresAt } : null } });
+    }
     else if (kind === "aws") patch({ awsTick: useChat.getState().awsTick + 1 });
     else if (kind === "epochs") await refreshEpochs().catch(() => {});
     else if (kind === "wiped") {

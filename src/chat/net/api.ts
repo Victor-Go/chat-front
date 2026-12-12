@@ -135,5 +135,6 @@ export class Api {
   get = <T>(path: string) => this.request<T>("GET", path);
   post = <T>(path: string, body: unknown = {}) => this.request<T>("POST", path, body);
   put = <T>(path: string, body: unknown) => this.request<T>("PUT", path, body);
-  del = <T>(path: string) => this.request<T>("DELETE", path);
+  /** A DELETE may carry a body (the shared notebook's `{baseVersion}`). */
+  del = <T>(path: string, body?: unknown) => this.request<T>("DELETE", path, body);
 }

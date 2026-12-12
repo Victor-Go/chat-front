@@ -227,6 +227,10 @@ export interface ChatState {
   welcome: boolean;
   /** Bumped when the server says the AWS usage snapshot changed (notice "aws"), and when the socket comes back: the usage page reads it again. */
   awsTick: number;
+  /** The newest save of the shared notebook that the other person made (notice "note"); `n` counts them so a repeat is seen. */
+  noteEvent: { conv: string; n: number } | null;
+  /** Who holds the edit lock of each chat's notebook, as the notices say (null: given up). */
+  noteLocks: Record<string, { holder: string; expiresAt: number } | null>;
   activeConv: string | null;
   /** A message that just arrived in another chat than the open one, shown for a few seconds over the open one. */
   popup: { conv: string; msg: Msg } | null;
@@ -316,6 +320,8 @@ export const initialState: ChatState = {
   notifyDismissed: false,
   welcome: false,
   awsTick: 0,
+  noteEvent: null,
+  noteLocks: {},
   activeConv: null,
   popup: null,
   socket: "idle",
