@@ -383,6 +383,22 @@ describe("the status page keeps the long lists on pages of their own", () => {
     expect(screen.getAllByText("403 forbidden")).toHaveLength(2); // in the totals and in the latest, once each: no "×"
   });
 
+  it("lists the paths no route answered as plain text, and copes with a server that has no such list", async () => {
+    answers = { "GET /admin/status": { ...status, rejectedPaths: ["/wp-login.php", "/<img src=x onerror=alert(1)>"] } };
+    go(PATH.managementPage("status/rejected"));
+    render(<ManagementPage />);
+    expect(await screen.findByText("/wp-login.php")).toBeTruthy();
+    expect(screen.getByText("/<img src=x onerror=alert(1)>")).toBeTruthy(); // text, not markup
+    expect(document.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it("shows an empty list of paths on an older server", async () => {
+    answers = { "GET /admin/status": { ...status, rejectedPaths: undefined } };
+    go(PATH.managementPage("status/rejected"));
+    render(<ManagementPage />);
+    expect(await screen.findByText("Paths no route answered (newest first)")).toBeTruthy();
+  });
+
   it("copes with a server that sends no cost lists", async () => {
     answers = { "GET /admin/status": { ...status, readCost: undefined, writeCost: undefined } };
     go(PATH.managementPage("status/writes"));

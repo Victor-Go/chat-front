@@ -103,6 +103,8 @@ interface Status {
   recentErrors: { at: number; status: number; code: string; method: string; path: string; n?: number }[];
   /** How often each kind of refusal happened on each route; absent from an older server. */
   rejected?: { status: number; code: string; method: string; route: string; count: number }[];
+  /** The paths no route answered, newest first, each once (what a scanner asks for); absent from an older server. Shown as text only. */
+  rejectedPaths?: string[];
   /** Read and write cost per route; absent from an older server. */
   readCost?: { route: string; calls: number; units: number }[];
   writeCost?: { route: string; calls: number; units: number }[];
@@ -1191,6 +1193,12 @@ function RejectedView({ go }: { go: (v: View) => void }) {
             {s.recentErrors.length === 0 && <Row title={a.manage.empty} />}
             {s.recentErrors.map((e) => (
               <Row key={`${e.status} ${e.code} ${e.method} ${e.path}`} title={`${e.status} ${e.code}${e.n ? ` ×${e.n}` : ""}`} subtitle={`${e.method} ${e.path}`} value={when(e.at)} />
+            ))}
+          </Group>
+          <Group header={a.manage.rejectedPaths} footer={a.manage.rejectedPathsNote}>
+            {(s.rejectedPaths ?? []).length === 0 && <Row title={a.manage.empty} />}
+            {(s.rejectedPaths ?? []).map((p) => (
+              <Row key={p} title={p} />
             ))}
           </Group>
         </>
