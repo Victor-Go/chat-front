@@ -585,7 +585,8 @@ export function createCallFlow(d: CallDeps) {
     const w = n as { userId?: unknown; handle?: unknown; aliased?: unknown; pass?: unknown } | null;
     if (!w || typeof w.userId !== "string" || typeof w.handle !== "string" || !w.handle || w.handle.length > 64 || typeof w.pass !== "string") return;
     const id = w.userId;
-    if (id === d.myId() || c.removed.has(id) || d.isContact(id) || c.roster.has(id)) return;
+    if (id === d.myId() || c.removed.has(id) || d.isContact(id)) return;
+    // Told of again (they left and come back, or a new pass): the pass is taken anew and they are taken in as before.
     c.roster.set(id, { handle: w.handle, ...(w.aliased === true ? { aliased: true } : {}), pass: w.pass });
     const m = know(c, id);
     if (!m) {
@@ -642,7 +643,8 @@ export function createCallFlow(d: CallDeps) {
    * are not contacts.
    */
   function announce(c: Current, m: Member): void {
-    if (!c.joined || c.announced.has(m.userId)) return;
+    // Only the host vouches (the server names a person only for somebody who may start calls of several people, and only for their own contacts).
+    if (!c.view.host || !c.joined || c.announced.has(m.userId)) return;
     c.announced.add(m.userId);
     for (const o of c.members.values()) {
       if (o === m || !o.joined) continue;
@@ -858,8 +860,9 @@ export function createCallFlow(d: CallDeps) {
       const data = typeof f.data === "string" ? f.data : "";
 
       // The server ends every call (an administrator did, for a fault): it looks like a lost network and leaves nothing in the chat.
+      // Only the server sends it (a frame that was relayed from a person always has `from`, and the server relays no `halt`).
       if (op === "halt") {
-        if (cur) finish("network", { silent: true });
+        if (!from && cur) finish("network", { silent: true });
         return;
       }
 

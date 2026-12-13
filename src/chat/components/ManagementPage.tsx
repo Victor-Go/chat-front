@@ -1099,6 +1099,7 @@ function CallsGroup() {
   const { run, busy } = useAdmin();
   const [list, setList] = useState<{ calls: { id: string; people: { userId: string; handle: string }[]; relayed: boolean }[]; total: number; relayed: number } | null>(null);
   const [ending, setEnding] = useState(false);
+  const canEnd = useCan("users.manage");
   const load = useCallback(() => run(() => rawApi().get<NonNullable<typeof list>>("/admin/calls")).then((r) => r && setList(r)), [run]);
   useEffect(() => {
     void load();
@@ -1111,7 +1112,7 @@ function CallsGroup() {
         {list.calls.map((c) => (
           <Row key={c.id} title={c.people.map((p) => p.handle).join(", ")} value={c.relayed ? a.manage.callRelayed : a.manage.callDirect} />
         ))}
-        <Row title={a.manage.endAllCalls} center destructive disabled={busy} onClick={() => setEnding(true)} />
+        {canEnd && <Row title={a.manage.endAllCalls} center destructive disabled={busy} onClick={() => setEnding(true)} />}
       </Group>
       {ending && (
         <ConfirmModal
