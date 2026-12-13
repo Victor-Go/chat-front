@@ -43,6 +43,8 @@ interface AdminUser {
   contactsBlocked?: boolean;
   /** This account may start voice calls (an administrator always may; everybody else starts without). */
   canCall?: boolean;
+  /** ... and to start calls of more than two people. */
+  canConference?: boolean;
 }
 export interface UserActions {
   resetFailures?: boolean;
@@ -51,6 +53,7 @@ export interface UserActions {
   contactsBlocked?: boolean;
   alias?: boolean;
   canCall?: boolean;
+  canConference?: boolean;
   delete?: boolean;
 }
 interface Invite {
@@ -362,7 +365,7 @@ function UsersView({ go }: { go: (v: View) => void }) {
             icon={<Avatar userId={u.userId} size={30} admin={u.role === "admin"} />}
             title={
               <>
-                @{u.handle} {u.alias && <span className="ch-admin">{u.alias}</span>} {u.role === "admin" && <TitleBadge userId={u.userId} role="admin" />} {u.suspended && <span className="ios-destructive">⏸</span>} {u.contactsBlocked && <span className="ch-admin">{a.manage.contactsBlockedTag}</span>} {u.role !== "admin" && u.canCall && <span className="ch-admin">{a.manage.canCallTag}</span>}
+                @{u.handle} {u.alias && <span className="ch-admin">{u.alias}</span>} {u.role === "admin" && <TitleBadge userId={u.userId} role="admin" />} {u.suspended && <span className="ios-destructive">⏸</span>} {u.contactsBlocked && <span className="ch-admin">{a.manage.contactsBlockedTag}</span>} {u.role !== "admin" && u.canCall && <span className="ch-admin">{a.manage.canCallTag}</span>} {u.role !== "admin" && u.canConference && <span className="ch-admin">{a.manage.canConferenceTag}</span>}
               </>
             }
             subtitle={`${a.manage.lastLogin}: ${when(u.lastLoginAt)} · ${a.manage.loginsCount(u.loginCount)}${u.messageCount === undefined ? "" : ` · ${a.manage.messageSummary(u.messageCount, u.messageLimit ?? null)}`}${u.fileBytes ? ` · ${a.manage.fileSummary(formatBytes(u.fileBytes))}` : ""}`}
@@ -383,6 +386,7 @@ function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
   const done = (fn: () => Promise<unknown>) => void run(fn).then((r) => r !== null && go({ k: "users" }));
   const [blocked, setBlocked] = useState(user.contactsBlocked === true);
   const [canCall, setCanCall] = useState(user.canCall === true);
+  const [canConference, setCanConference] = useState(user.canConference === true);
   const [cardOpen, setCardOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const canCard = useCan("cards");
@@ -392,6 +396,9 @@ function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
   };
   const changeCanCall = (next: boolean) => {
     void run(() => rawApi().post(`/admin/users/${user.userId}/can-call`, { allowed: next })).then((r) => r !== null && setCanCall(next));
+  };
+  const changeCanConference = (next: boolean) => {
+    void run(() => rawApi().post(`/admin/users/${user.userId}/can-conference`, { allowed: next })).then((r) => r !== null && setCanConference(next));
   };
   return (
     <Page title={`@${user.handle}`} onBack={() => go({ k: "users" })} backLabel={a.manage.users}>
@@ -435,6 +442,11 @@ function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
       {act.canCall === true && (
         <Group footer={a.manage.canCallHint}>
           <SwitchRow title={a.manage.canCall} checked={canCall} onChange={changeCanCall} />
+        </Group>
+      )}
+      {act.canConference === true && (
+        <Group footer={a.manage.canConferenceHint}>
+          <SwitchRow title={a.manage.canConference} checked={canConference} onChange={changeCanConference} />
         </Group>
       )}
       {(act.resetFailures === true || act.logout === true || act.suspend === true) && (

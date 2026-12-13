@@ -158,7 +158,7 @@ export function CallOverlay() {
   const { a } = useLang();
   const call = useChat((s) => s.call);
   const contacts = useChat((s) => s.contacts);
-  const canCall = useChat((s) => s.account.canCall);
+  const canConference = useChat((s) => s.account.canConference);
   // From answering until the end: the screen stays awake, the sound output can be chosen, and the screen can be locked against stray touches.
   const live = call?.phase === "connecting" || call?.phase === "active";
   const [locked, setLocked] = useState(false);
@@ -214,7 +214,7 @@ export function CallOverlay() {
   const who = members.map((m) => labelOf(m.userId)).filter(Boolean).join(", ");
   const inCall = new Set(members.map((m) => m.userId));
   const candidates = contacts.filter((c) => !c.deleted && !inCall.has(c.userId));
-  const canAdd = canCall && call.host === true && (call.phase === "calling" || live) && members.length < CALL_MAX_PEOPLE - 1 && candidates.length > 0;
+  const canAdd = canConference && call.host === true && (call.phase === "calling" || live) && members.length < CALL_MAX_PEOPLE - 1 && candidates.length > 0;
 
   const hosting = call.host === true && group && (call.phase === "calling" || call.phase === "connecting" || call.phase === "active");
   const twice = (key: string, act: () => void) => () => {

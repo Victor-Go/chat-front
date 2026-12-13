@@ -46,6 +46,8 @@ export interface AccountFlags {
   canAddContacts: boolean;
   /** An administrator has allowed this account to start voice calls (always true for an administrator); the server refuses the invite otherwise. */
   canCall: boolean;
+  /** ... and to bring a third person into a call (a call of more than two people); an administrator always may. */
+  canConference: boolean;
 }
 
 /** How a call that rang turned out, as the caller's client records it in the chat (the plaintext `call.outcome`, protocol section 9b of the chat server). */
@@ -117,6 +119,8 @@ export interface ServerConfig {
   globalContactsBlocked: boolean;
   /** May start voice calls (the server sends it; an older server does not, which means no). */
   canCall?: boolean;
+  /** May start calls of more than two people (an older server does not say: no). */
+  canConference?: boolean;
   /** Voice messages and pictures: switched on by the administrator, and this person's monthly upload limit in MB (null: none). */
   files: { enabled: boolean; monthlyMB: number | null };
   limits: { messageMaxChars: number; voiceMaxSec: number; groupMax: number; retentionDays: number; favoriteMax: number; favoriteFileMB?: number; monthlyMessages: number | null };
@@ -334,7 +338,7 @@ export const initialState: ChatState = {
   voiceMaxSec: 60,
   messageMaxChars: 1024,
   clockSkew: 0,
-  account: { contactsBlocked: false, globalContactsBlocked: false, canAddContacts: true, canCall: false },
+  account: { contactsBlocked: false, globalContactsBlocked: false, canAddContacts: true, canCall: false, canConference: false },
   title: "",
   permissions: [],
   admins: {},

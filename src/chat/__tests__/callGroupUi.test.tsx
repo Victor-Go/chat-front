@@ -10,8 +10,8 @@ vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client"
 
 describe("the call screen of a call with several people", () => {
   const base: CallView = { id: "k", userId: "bob", dir: "out", phase: "active", muted: false, startedAt: 1, members: [] };
-  const show = (call: CallView, canCall = true) =>
-    act(() => useChat.setState({ ...initialState, phase: "ready", account: { ...initialState.account, canCall }, contacts: ["bob", "carol", "dave", "erin"].map(contact), call }));
+  const show = (call: CallView, canConference = true) =>
+    act(() => useChat.setState({ ...initialState, phase: "ready", account: { ...initialState.account, canConference }, contacts: ["bob", "carol", "dave", "erin"].map(contact), call }));
   beforeEach(() => {
     setLang("en");
     addToCall.mockReset();

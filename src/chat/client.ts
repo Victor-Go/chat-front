@@ -386,6 +386,7 @@ export function applyConfig(c: Partial<ServerConfig> | null | undefined): void {
       canAddContacts: c.canAddContacts !== false,
       // Calling is off unless the server says so (an older server does not say).
       canCall: c.canCall === true,
+      canConference: c.canConference === true,
     },
     // the microphone and picture buttons are not shown while the administrator has files switched off
     filesOff: c.files?.enabled === false,
@@ -1611,7 +1612,7 @@ export function startCall(userId: string): Promise<void> {
   return useChat.getState().account.canCall ? callFlow.start(userId) : Promise.resolve();
 }
 /** Rings one more contact into the call I am in (four people at most; the server refuses it to anybody who may not call). */
-export const addToCall = (userId: string): Promise<void> => (useChat.getState().account.canCall ? callFlow.add(userId) : Promise.resolve());
+export const addToCall = (userId: string): Promise<void> => (useChat.getState().account.canConference ? callFlow.add(userId) : Promise.resolve());
 export const answerCall = (): Promise<void> => callFlow.answer();
 export const declineCall = (): void => callFlow.decline();
 export const hangUpCall = (): void => callFlow.hangUp();
