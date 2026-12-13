@@ -1081,6 +1081,48 @@ function useSince(s: Status | null): string {
   return s?.countersFrom ? a.manage.since(when(s.countersFrom)) : "";
 }
 
+/** The calls going on as the pages in them report (right to within a minute or two), and the button that ends them all. */
+function CallsGroup() {
+  const { a } = useLang();
+  const { run, busy } = useAdmin();
+  const [list, setList] = useState<{ calls: { id: string; people: { userId: string; handle: string }[]; relayed: boolean }[]; total: number; relayed: number } | null>(null);
+  const [ending, setEnding] = useState(false);
+  const load = useCallback(() => run(() => rawApi().get<NonNullable<typeof list>>("/admin/calls")).then((r) => r && setList(r)), [run]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  if (!list || !Array.isArray(list.calls)) return null;
+  return (
+    <>
+      <Group header={a.manage.callsGroup} footer={a.manage.callsNote}>
+        <Row title={a.manage.callsNow} value={a.manage.callsCount(list.total, list.relayed)} chevron onClick={() => void load()} />
+        {list.calls.map((c) => (
+          <Row key={c.id} title={c.people.map((p) => p.handle).join(", ")} value={c.relayed ? a.manage.callRelayed : a.manage.callDirect} />
+        ))}
+        <Row title={a.manage.endAllCalls} center destructive disabled={busy} onClick={() => setEnding(true)} />
+      </Group>
+      {ending && (
+        <ConfirmModal
+          title={a.manage.endAllCalls}
+          confirmLabel={a.manage.endAllCalls}
+          cancelLabel={a.cancel}
+          closeLabel={a.close}
+          danger
+          onConfirm={() => {
+            setEnding(false);
+            void run(() => rawApi().post("/admin/calls/end")).then((r) => {
+              if (r !== null) void load();
+            });
+          }}
+          onCancel={() => setEnding(false)}
+        >
+          <p>{a.manage.confirmEndAllCalls}</p>
+        </ConfirmModal>
+      )}
+    </>
+  );
+}
+
 function StatusView({ go }: { go: (v: View) => void }) {
   const { a } = useLang();
   const { s, load, error, run, busy, loaded } = useStatus();
@@ -1116,6 +1158,7 @@ function StatusView({ go }: { go: (v: View) => void }) {
               {s.relayTickets && <Row title={a.manage.relayTickets} value={`${s.relayTickets.used} / ${s.relayTickets.limit}`} />}
             </Group>
           )}
+          <CallsGroup />
           <Group footer={[since, s.statsWriteFailures ? a.manage.statsNote(s.statsWriteFailures) : ""].filter(Boolean).join(" ") || undefined}>
             <Row title={a.manage.recentErrors} value={s.recentErrors.length} chevron onClick={() => go({ k: "statusRejected" })} />
             <Row title={a.manage.readCost} value={sumUnits(s.readCost)} chevron onClick={() => go({ k: "statusReads" })} />

@@ -121,6 +121,27 @@ describe("people in the call who are not my contact, brought in by somebody I am
   });
 });
 
+describe("what the server says about calls as a whole", () => {
+  it("a page in a call reports it with its touch, and says when it has left", async () => {
+    const touch = vi.fn();
+    const t = setup("alice", { touch });
+    await t.flow.start("bob");
+    t.flow.onFrame(t.frame("answer", "bob", { data: "ANS" }));
+    t.peers[0].ev.onConnected();
+    expect(touch).toHaveBeenLastCalledWith({ id: "call1", with: ["bob"], relay: false });
+    t.flow.hangUp();
+    expect(touch).toHaveBeenLastCalledWith(null);
+  });
+
+  it("`halt` ends the call as a network problem, writes no record and tells nobody", async () => {
+    const t = await inCallWithBob();
+    t.flow.onFrame({ t: "call", op: "halt" });
+    expect(t.last()).toMatchObject({ phase: "ended", reason: "network" });
+    expect(t.sent).toEqual([]);
+    expect(t.records).toEqual([]);
+  });
+});
+
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 

@@ -123,6 +123,8 @@ const s = {
   images: new Map<string, string>(),
   imageLoads: new Map<string, Promise<string | null>>(),
   lastTouch: 0,
+  /** The call id the server was last told this page is in (null: none), so that starting or leaving a call is reported at once. */
+  reportedCall: null as string | null,
   notifyTitle: (_handle: string) => "",
   callTitle: (_handle: string) => "",
   lockNotice: (_why: LockWhy) => "",
@@ -322,11 +324,15 @@ export async function logout(): Promise<void> {
 }
 
 /** Tells the server the user is active (at most once a minute), so its idle timer keeps running. */
-export function touch(): void {
+export function touch(call?: { id: string; with: string[]; relay: boolean } | null): void {
   const t = Date.now();
-  if (!s.api?.token || t - s.lastTouch < 60_000) return;
+  if (!s.api?.token) return;
+  // `call` says which call this page is in (null: it left it), for the administrator's list of calls; a change of call is sent at once.
+  const changed = call !== undefined && (call?.id ?? null) !== s.reportedCall;
+  if (!changed && t - s.lastTouch < 60_000) return;
   s.lastTouch = t;
-  void s.api.post("/session/touch").catch(() => {});
+  if (call !== undefined) s.reportedCall = call?.id ?? null;
+  void s.api.post("/session/touch", call === undefined ? undefined : { call }).catch(() => {});
 }
 
 // ---------- own account ----------

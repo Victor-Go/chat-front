@@ -38,7 +38,7 @@ export interface CallDeps {
   /** Shows (or, with null, clears) the call on screen. */
   show: (view: CallView | null) => void;
   /** Keeps the session alive (a `ping` is not activity, and a call must not be cut by the idle timer). */
-  touch: () => void;
+  touch: (call?: { id: string; with: string[]; relay: boolean } | null) => void;
   /** Rings (true) and stops ringing (false) for an incoming call. */
   ring: (on: boolean) => void;
   /** The ringback tone the caller hears while the other end rings (and the same while nobody answers). */
@@ -284,6 +284,7 @@ export function createCallFlow(d: CallDeps) {
     cur = null;
     counter++;
     clearTimeout(c.ringTimer);
+    if (c.keepTimer) d.touch(null); // it was reported as a call that is on: say that it is over
     clearInterval(c.keepTimer);
     d.ring(false);
     d.ringback(false);
@@ -300,6 +301,9 @@ export function createCallFlow(d: CallDeps) {
       endedTimer = setTimeout(() => d.show(null), ENDED_MS);
     } else d.show(null);
   }
+
+  /** What the server is told about this call with the touch (for the administrator's list): who is in it, and whether any pair goes over the server. */
+  const report = (c: Current) => ({ id: c.view.id, with: [...c.members.keys()], relay: [...c.members.values()].some((m) => !!m.relay) });
 
   function send(frame: Record<string, unknown>): boolean {
     return d.send({ t: "call", ...frame });
@@ -366,9 +370,9 @@ export function createCallFlow(d: CallDeps) {
       clearTimeout(c.ringTimer);
       d.ringback(false);
       patchView({ phase: "active", startedAt: d.now() });
-      d.touch();
+      d.touch(report(c));
       clearInterval(c.keepTimer);
-      c.keepTimer = setInterval(d.touch, KEEPALIVE_MS);
+      c.keepTimer = setInterval(() => d.touch(report(c)), KEEPALIVE_MS);
     } else show();
   }
 
@@ -852,6 +856,12 @@ export function createCallFlow(d: CallDeps) {
       const id = String(f.id ?? "");
       const from = typeof f.from === "string" ? f.from : "";
       const data = typeof f.data === "string" ? f.data : "";
+
+      // The server ends every call (an administrator did, for a fault): it looks like a lost network and leaves nothing in the chat.
+      if (op === "halt") {
+        if (cur) finish("network", { silent: true });
+        return;
+      }
 
       if (op === "invite") {
         if (!from || !id || !data || !d.isContact(from)) return;
