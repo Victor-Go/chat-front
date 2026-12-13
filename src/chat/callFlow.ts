@@ -698,7 +698,8 @@ export function createCallFlow(d: CallDeps) {
     /** Rings one more contact into the call I am in (only while there is room: four people at most). The server refuses it to anybody who may not call. */
     async add(userId: string): Promise<void> {
       const c = cur;
-      if (!c || !c.joined || !c.mic || c.view.phase === "ringing" || c.view.phase === "ended") return;
+      // Only the host rings people into a call (so the host is linked to everybody in it and can always take anybody out).
+      if (!c || !c.view.host || !c.joined || !c.mic || c.view.phase === "ringing" || c.view.phase === "ended") return;
       if (c.members.has(userId) || c.members.size >= CALL_MAX_PEOPLE - 1 || userId === d.myId() || !d.isContact(userId)) return;
       if (c.removed.has(userId)) {
         if (!c.view.host) return; // only the host lets somebody back

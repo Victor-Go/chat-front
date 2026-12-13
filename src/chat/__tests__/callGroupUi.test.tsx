@@ -36,14 +36,23 @@ describe("the call screen of a call with several people", () => {
   });
 
   it("offers to add a contact who is not in the call (up to four people), and adds the one chosen", () => {
-    show({ ...base, members: [{ userId: "bob", state: "connected", stream: null }] });
+    show({ ...base, host: true, members: [{ userId: "bob", state: "connected", stream: null }] });
     render(<CallOverlay />);
-    fireEvent.click(screen.getByRole("button", { name: "Add person" }));
+    const add = screen.getByRole("button", { name: "Add person" });
+    expect(add.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(add);
+    expect(add.getAttribute("aria-pressed")).toBe("true"); // drawn pressed while the list is open
     const menu = screen.getByRole("menu");
     expect(menu.textContent).not.toContain("@bob"); // already in
     fireEvent.click(screen.getByRole("menuitem", { name: /@carol/ }));
     expect(addToCall).toHaveBeenCalledWith("carol");
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("only the host rings people into the call", () => {
+    show({ ...base, host: false, members: [{ userId: "bob", state: "connected", stream: null }] });
+    render(<CallOverlay />);
+    expect(screen.queryByRole("button", { name: "Add person" })).toBeNull();
   });
 
   it("offers nothing when the call is full, when there is nobody to add, or when this account may not call", () => {
