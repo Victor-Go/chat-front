@@ -98,6 +98,8 @@ export interface CallView {
   reason?: CallReason;
   /** The other people in the call (at most three), in the order they were added. */
   members: CallMember[];
+  /** The people in the call who are not my contact (brought in by somebody who is linked to both of us): their name, as the server said it. */
+  seen?: { userId: string; handle: string; aliased?: boolean }[];
   /** I started this call: I can remove people from it and end it for everybody. */
   host?: boolean;
 }

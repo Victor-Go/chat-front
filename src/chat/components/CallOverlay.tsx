@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Lock, Mic, MicOff, Phone, PhoneOff, UserPlus, Volume2 } from "lucide-react";
 import { LOUD_DEFAULT, LOUD_MAX, LOUD_MIN, PHONE_WIDTH, boostVoice, canBoost, canChooseOutput, keepScreenAwake, listOutputs, onOutputsChange, sendOutputTo, type Output } from "../callDevice";
 import { addToCall, answerCall, declineCall, endCallForAll, hangUpCall, removeFromCall, setCallMuted } from "../client";
-import { CALL_MAX_PEOPLE, contactLabel, useChat, type CallMember } from "../store";
+import { CALL_MAX_PEOPLE, contactLabel, nameText, useChat, type CallMember, type Contact } from "../store";
 import { useLang } from "../useChat";
 import { HoldToUnlock } from "./HoldToUnlock";
 import { Avatar } from "./ui";
@@ -18,6 +18,9 @@ function Elapsed({ since }: { since: number }) {
   const sec = Math.max(0, Math.floor((now - since) / 1000));
   return <>{`${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`}</>;
 }
+
+/** How somebody is named on the call screen: the private nickname alone when there is one, else the name (never both). */
+const callName = (c: Contact): string => c.nick || contactLabel({ ...c, nick: undefined });
 
 /** A phone or a tablet: a finger is its pointer. */
 const onPhone = (): boolean => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
@@ -200,7 +203,9 @@ export function CallOverlay() {
 
   const labelOf = (userId: string): string => {
     const c = contacts.find((x) => x.userId === userId);
-    return c ? contactLabel(c) : "";
+    if (c) return callName(c);
+    const s = call.seen?.find((x) => x.userId === userId);
+    return s ? nameText(s.handle, s.aliased) : "";
   };
   // Before the first member is known (the microphone is being asked for) the screen already names the person.
   const members: CallMember[] = call.members.length ? call.members : [{ userId: call.userId, state: "ringing", stream: null }];
@@ -309,7 +314,7 @@ export function CallOverlay() {
               }}
             >
               <Avatar userId={c.userId} size={28} />
-              <span>{contactLabel(c)}</span>
+              <span>{callName(c)}</span>
             </button>
           ))}
         </div>
@@ -341,7 +346,7 @@ export function CallOverlay() {
           </button>
         )}
         {canAdd && (
-          <button type="button" className="ch-call-btn" aria-label={a.call.add} aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+          <button type="button" className="ch-call-btn" aria-label={a.call.add} aria-expanded={adding} aria-pressed={adding} onClick={() => setAdding((v) => !v)}>
             <UserPlus size={24} />
           </button>
         )}

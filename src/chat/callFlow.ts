@@ -166,6 +166,12 @@ interface Current {
   host: string;
   /** People the host took out: nothing is taken from them until the host lets them back. */
   removed: Set<string>;
+  /** People in the call who are not my contact, brought in by somebody who is linked to both of us: their name and the pass for the pair, which the server asks for. */
+  roster: Map<string, { handle: string; aliased?: boolean; pass: string }>;
+  /** `join`s that came from somebody I had not heard of yet (their name comes with a `seen` that may be behind): taken when I learn of them. */
+  earlyJoins: Set<string>;
+  /** Members I have already told the others about (`seen`). */
+  announced: Set<string>;
 }
 
 /** What a person leaving says about how the call ended when nobody else is left. */
@@ -201,7 +207,15 @@ export function createCallFlow(d: CallDeps) {
     stream: m.stream,
     ...(m.net ? { net: m.net } : {}),
   });
-  const show = () => cur && d.show({ ...cur.view, members: [...cur.members.values()].map(memberView) });
+  const show = () =>
+    cur &&
+    d.show({
+      ...cur.view,
+      members: [...cur.members.values()].map(memberView),
+      seen: [...cur.roster]
+        .filter(([userId]) => cur!.members.has(userId))
+        .map(([userId, r]) => ({ userId, handle: r.handle, ...(r.aliased ? { aliased: true } : {}) })),
+    });
   const patchView = (p: Partial<CallView>) => {
     if (!cur) return;
     cur.view = { ...cur.view, ...p };
@@ -290,8 +304,11 @@ export function createCallFlow(d: CallDeps) {
   function send(frame: Record<string, unknown>): boolean {
     return d.send({ t: "call", ...frame });
   }
-  const sendTo = (c: Current, userId: string, op: string, data?: string, extra: Record<string, unknown> = {}): boolean =>
-    send({ id: c.view.id, to: userId, op, ...(data !== undefined ? { data } : {}), ...extra });
+  const sendTo = (c: Current, userId: string, op: string, data?: string, extra: Record<string, unknown> = {}): boolean => {
+    // Somebody who is not my contact only takes the frames of this call from me with the pass for the two of us.
+    const pass = c.roster.get(userId)?.pass;
+    return send({ id: c.view.id, to: userId, op, ...(data !== undefined ? { data } : {}), ...(pass ? { pass: [pass] } : {}), ...extra });
+  };
 
   /** Local candidates go out once the invite / offer / answer of that pair has, in order. */
   function sendCandidate(c: Current, m: Member, json: string): void {
@@ -550,14 +567,41 @@ export function createCallFlow(d: CallDeps) {
       reopening: false,
       host: "",
       removed: new Set(),
+      roster: new Map(),
+      earlyJoins: new Set(),
+      announced: new Set(),
     };
+  }
+
+  /**
+   * A person brought into the call by somebody who is linked to both of us (the server names them, with the pass for the pair). When they are not my contact
+   * they are kept by name and pass, taken in like anybody else, and (when I am in) told that I am: they are heard like everybody in the call.
+   */
+  function addSeen(c: Current, n: unknown): void {
+    const w = n as { userId?: unknown; handle?: unknown; aliased?: unknown; pass?: unknown } | null;
+    if (!w || typeof w.userId !== "string" || typeof w.handle !== "string" || !w.handle || w.handle.length > 64 || typeof w.pass !== "string") return;
+    const id = w.userId;
+    if (id === d.myId() || c.removed.has(id) || d.isContact(id) || c.roster.has(id)) return;
+    c.roster.set(id, { handle: w.handle, ...(w.aliased === true ? { aliased: true } : {}), pass: w.pass });
+    const m = know(c, id);
+    if (!m) {
+      c.roster.delete(id);
+      return;
+    }
+    if (c.earlyJoins.delete(id)) m.joined = true;
+    if (c.joined && !m.told) {
+      sendTo(c, id, "join");
+      m.told = true;
+    }
+    maybeConnect(c, m);
+    show();
   }
 
   /** Somebody who is in this call as far as I know (a person I am told of, or who says `join`). Null when I would not take them (not my contact, no room). */
   function know(c: Current, userId: string): Member | null {
     const have = c.members.get(userId);
     if (have) return have;
-    if (!userId || userId === d.myId() || c.removed.has(userId) || !d.isContact(userId) || c.members.size >= CALL_MAX_PEOPLE - 1) return null;
+    if (!userId || userId === d.myId() || c.removed.has(userId) || !(d.isContact(userId) || c.roster.has(userId)) || c.members.size >= CALL_MAX_PEOPLE - 1) return null;
     const m = newMember(userId, "waiting");
     c.members.set(userId, m);
     return m;
@@ -586,6 +630,24 @@ export function createCallFlow(d: CallDeps) {
       dropMember(c, m, "noanswer");
     }, RING_MS);
     return "sent";
+  }
+
+  /**
+   * A person has become part of the call as I see it: the others in it hear their name (`seen`), and they hear the others'. Each is told by a person who has
+   * them as a contact, so the server can say the name to somebody who has no contact with them; it is shown, but there is no audio between two people who
+   * are not contacts.
+   */
+  function announce(c: Current, m: Member): void {
+    if (!c.joined || c.announced.has(m.userId)) return;
+    c.announced.add(m.userId);
+    for (const o of c.members.values()) {
+      if (o === m || !o.joined) continue;
+      // The passes for both ends go with it: the server names a person to somebody only when the sender is linked to both.
+      const passes = [c.roster.get(o.userId)?.pass, c.roster.get(m.userId)?.pass].filter(Boolean);
+      const extra = passes.length ? { pass: passes } : {};
+      sendTo(c, o.userId, "seen", `+${m.userId}`, extra);
+      sendTo(c, m.userId, "seen", `+${o.userId}`, extra);
+    }
   }
 
   /** Both of us are in the call and there is no connection yet: the one with the smaller user id offers (no ring), the other waits for it. */
@@ -814,6 +876,8 @@ export function createCallFlow(d: CallDeps) {
         c.host = hostOf(data) || from;
         c.members.set(from, newMember(from, "waiting", { joined: true })); // their candidates for me wait until my answer is out (the outbox)
         // The others who are in the call: after answering I connect to each of them.
+        // Those I have no contact with come named, with the pass for each of us (the inviter vouches for them).
+        if (Array.isArray(f.who)) for (const n of f.who) addSeen(c, n);
         if (Array.isArray(f.with)) for (const w of f.with) if (typeof w === "string" && w !== from) know(c, w);
         show();
         if (crossed) {
@@ -868,12 +932,17 @@ export function createCallFlow(d: CallDeps) {
       if (op === "join") {
         // "I am in the call." A person I do not know yet is taken in when they are my contact and there is room.
         const m = know(c, from);
-        if (!m || (m.invited && m.state === "ringing")) return;
+        if (!m) {
+          if (!d.isContact(from)) c.earlyJoins.add(from); // somebody I am about to be told of
+          return;
+        }
+        if (m.invited && m.state === "ringing") return;
         m.joined = true;
         if (c.joined && !m.told) {
           sendTo(c, from, "join"); // they may not have heard that I am in
           m.told = true;
         }
+        announce(c, m);
         maybeConnect(c, m);
         return;
       }
@@ -906,6 +975,7 @@ export function createCallFlow(d: CallDeps) {
         if (m.state === "ringing" && m.invited) {
           clearTimeout(m.ringTimer);
           m.joined = true;
+          announce(c, m);
           m.state = "connecting";
           armConnect(c, m);
           if (c.view.phase === "calling") {
@@ -920,6 +990,9 @@ export function createCallFlow(d: CallDeps) {
               dropMember(c, m, "failed");
             }
           });
+      } else if (op === "seen") {
+        if (data.length < 2) return;
+        if (data[0] === "+") addSeen(c, f.who);
       } else if (op === "offer") {
         // A connection between two people who are both in the call (or a restart of a lost path): answer it. Before I am in, there is nothing to answer.
         if (!c.joined || !data) return;

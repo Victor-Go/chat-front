@@ -39,6 +39,8 @@ const people = ["alice", "bob", "carol", "dave", "erin"];
 
 function setup(me = "alice", over: Partial<CallDeps> = {}) {
   const sent: Frame[] = [];
+  /** The `seen` frames (who is in the call, for people who are not each other's contacts) are kept apart from the rest. */
+  const seen: Frame[] = [];
   const views: (CallView | null)[] = [];
   const backs: boolean[] = [];
   const records: [string, CallOutcome, number][] = [];
@@ -46,7 +48,7 @@ function setup(me = "alice", over: Partial<CallDeps> = {}) {
   const clock = { now: 1000 };
   let n = 0;
   const deps: CallDeps = {
-    send: (f) => (sent.push(f), true),
+    send: (f) => ((f.op === "seen" ? seen : sent).push(f), true),
     iceServers: async (): Promise<IceServer[]> => [],
     microphone: async () => ({ getTracks: () => [], getAudioTracks: () => [] }) as unknown as MediaStream,
     makePeer: (_i, _m, ev, offerer) => {
@@ -72,7 +74,7 @@ function setup(me = "alice", over: Partial<CallDeps> = {}) {
   /** What the screen says about the people in the call, by user id. */
   const states = () => Object.fromEntries((last()?.members ?? []).map((m) => [m.userId, m.state]));
   const frame = (op: string, from: string, extra: Record<string, unknown> = {}, id = "call1"): Frame => ({ t: "call", id, from, op, ...extra });
-  return { flow, sent, views, backs, records, peers, clock, last, states, frame };
+  return { flow, sent, seen, views, backs, records, peers, clock, last, states, frame };
 }
 type T = ReturnType<typeof setup>;
 const ops = (t: T) => t.sent.map((f) => `${f.op}:${f.to}`);
@@ -86,6 +88,38 @@ async function inCallWithBob(me = "alice"): Promise<T> {
   t.sent.length = 0;
   return t;
 }
+
+describe("people in the call who are not my contact, brought in by somebody I am linked to", () => {
+  it("an invite names them with the pass for us; after answering I tell them I am in, with the pass, and the smaller id offers", async () => {
+    const t = setup("alice");
+    t.flow.onFrame(t.frame("invite", "bob", { data: "THEIR-OFFER", with: ["zed"], who: [{ userId: "zed", handle: "zed", aliased: true, pass: "P1" }] }, "in1"));
+    expect(t.last()?.seen).toEqual([{ userId: "zed", handle: "zed", aliased: true }]);
+    expect(t.states()).toEqual({ bob: "ringing", zed: "ringing" });
+    await t.flow.answer();
+    expect(t.sent.filter((f) => f.op === "join")).toEqual([{ t: "call", id: "in1", to: "zed", op: "join", pass: ["P1"] }]);
+    t.flow.onFrame(t.frame("join", "zed", {}, "in1"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.sent.some((f) => f.op === "offer" && f.to === "zed" && (f.pass as string[])[0] === "P1")).toBe(true); // alice < zed
+  });
+
+  it("a member joining is announced to the others, and the others to them", async () => {
+    const t = await inCallWithBob();
+    await t.flow.add("carol");
+    t.flow.onFrame(t.frame("answer", "carol", { data: "ANS" }));
+    expect(t.seen.map((f) => `${f.to}:${f.data}`).sort()).toEqual(["bob:+carol", "carol:+bob"]);
+  });
+
+  it("a person named by a member is taken in and told I am in; my own contacts are left to join me themselves", async () => {
+    const t = await inCallWithBob();
+    t.flow.onFrame(t.frame("join", "zed")); // arrives before I am told of them: remembered
+    t.flow.onFrame(t.frame("seen", "bob", { data: "+zed", who: { userId: "zed", handle: "zed", pass: "P2" } }));
+    t.flow.onFrame(t.frame("seen", "bob", { data: "+zed", who: { userId: "zed", handle: "zed", pass: "P2" } }));
+    t.flow.onFrame(t.frame("seen", "bob", { data: "+carol", who: { userId: "carol", handle: "carol", pass: "P3" } }));
+    expect(t.last()?.seen).toEqual([{ userId: "zed", handle: "zed" }]);
+    expect(t.sent.filter((f) => f.op === "join")).toEqual([{ t: "call", id: "call1", to: "zed", op: "join", pass: ["P2"] }]);
+    expect(t.states().zed).toBe("connecting"); // alice < zed: alice offers
+  });
+});
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
