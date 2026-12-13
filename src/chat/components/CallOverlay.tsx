@@ -214,7 +214,7 @@ export function CallOverlay() {
   const who = members.map((m) => labelOf(m.userId)).filter(Boolean).join(", ");
   const inCall = new Set(members.map((m) => m.userId));
   const candidates = contacts.filter((c) => !c.deleted && !inCall.has(c.userId));
-  const canAdd = canConference && call.host === true && (call.phase === "calling" || live) && members.length < CALL_MAX_PEOPLE - 1 && candidates.length > 0;
+  const canAdd = canConference && call.host === true && (call.phase === "calling" || live) && members.length < CALL_MAX_PEOPLE - 1;
 
   const hosting = call.host === true && group && (call.phase === "calling" || call.phase === "connecting" || call.phase === "active");
   const twice = (key: string, act: () => void) => () => {
@@ -308,6 +308,7 @@ export function CallOverlay() {
       )}
       {adding && canAdd && (
         <div className="ch-call-picker" role="menu" aria-label={a.call.addTitle}>
+          {candidates.length === 0 && <span className="ch-call-picker-empty">{a.call.noCandidates}</span>}
           {candidates.map((c) => (
             <button
               key={c.userId}

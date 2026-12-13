@@ -49,6 +49,15 @@ describe("the call screen of a call with several people", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("the host still gets the button with nobody left to invite, and the list says so", () => {
+    act(() => useChat.setState({ contacts: [contact("bob")] }));
+    show({ ...base, host: true, members: [{ userId: "bob", state: "connected", stream: null }] });
+    act(() => useChat.setState({ contacts: [contact("bob")] }));
+    render(<CallOverlay />);
+    fireEvent.click(screen.getByRole("button", { name: "Add person" }));
+    expect(screen.getByRole("menu").textContent).toContain("No contacts to invite");
+  });
+
   it("only the host rings people into the call", () => {
     show({ ...base, host: false, members: [{ userId: "bob", state: "connected", stream: null }] });
     render(<CallOverlay />);

@@ -1808,6 +1808,11 @@ section > .ch-primary {
   text-align: start;
   cursor: pointer;
 }
+.ch-call-picker-empty {
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--ch-muted);
+}
 .ch-call-picker > button + button {
   border-top: 1px solid var(--ch-line);
 }
