@@ -6,7 +6,7 @@ import { addToCall, answerCall, declineCall, endCallForAll, hangUpCall, removeFr
 import { CALL_MAX_PEOPLE, contactLabel, nameText, useChat, type CallMember, type Contact } from "../store";
 import { useLang } from "../useChat";
 import { HoldToUnlock } from "./HoldToUnlock";
-import { Avatar } from "./ui";
+import { Avatar, TitleBadge } from "./ui";
 
 /** mm:ss since the audio came up. */
 function Elapsed({ since }: { since: number }) {
@@ -201,6 +201,7 @@ export function CallOverlay() {
   }, [call]);
   if (!call) return null;
 
+  const roleOf = (userId: string): string | undefined => contacts.find((x) => x.userId === userId)?.role;
   const labelOf = (userId: string): string => {
     const c = contacts.find((x) => x.userId === userId);
     if (c) return callName(c);
@@ -256,6 +257,7 @@ export function CallOverlay() {
             <div key={m.userId} className="ch-call-person" data-state={m.state}>
               <Avatar userId={m.userId} size={44} />
               <span className="ch-call-person-name">{labelOf(m.userId)}</span>
+              <TitleBadge userId={m.userId} role={roleOf(m.userId)} />
               <span className="ch-call-person-state">{memberState(m)}</span>
               {hosting && (
                 <button type="button" className="ch-call-person-remove" aria-label={`${a.call.remove} ${labelOf(m.userId)}`} onClick={twice(m.userId, () => removeFromCall(m.userId))}>
@@ -268,7 +270,10 @@ export function CallOverlay() {
       ) : (
         <>
           <Avatar userId={call.userId} size={64} />
-          <div className="ch-call-who">{who}</div>
+          <div className="ch-call-who">
+            {who}
+            <TitleBadge userId={call.userId} role={roleOf(call.userId)} className="ch-title-badge" />
+          </div>
         </>
       )}
       {group && call.phase === "ringing" && <div className="ch-call-who">{who}</div>}
