@@ -314,7 +314,7 @@ export function CallOverlay() {
               }}
             >
               <Avatar userId={c.userId} size={28} />
-              <span>{callName(c)}</span>
+              <span>{contactLabel(c)}</span>
             </button>
           ))}
         </div>
