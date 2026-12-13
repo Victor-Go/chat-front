@@ -6,7 +6,7 @@ import { addToCall, answerCall, declineCall, endCallForAll, hangUpCall, removeFr
 import { CALL_MAX_PEOPLE, contactLabel, nameText, useChat, type CallMember, type Contact } from "../store";
 import { useLang } from "../useChat";
 import { HoldToUnlock } from "./HoldToUnlock";
-import { Avatar, TitleBadge } from "./ui";
+import { Avatar, Marquee, TitleBadge } from "./ui";
 
 /** mm:ss since the audio came up. */
 function Elapsed({ since }: { since: number }) {
@@ -201,6 +201,11 @@ export function CallOverlay() {
   }, [call]);
   if (!call) return null;
 
+  /** Everything known of the person, as in the contact list: name, code name (administrators only: the server says it only to them), nickname. */
+  const fullLabelOf = (userId: string): string => {
+    const c = contacts.find((x) => x.userId === userId);
+    return c ? contactLabel(c) : labelOf(userId);
+  };
   const roleOf = (userId: string): string | undefined => contacts.find((x) => x.userId === userId)?.role;
   const labelOf = (userId: string): string => {
     const c = contacts.find((x) => x.userId === userId);
@@ -256,7 +261,9 @@ export function CallOverlay() {
           {members.map((m) => (
             <div key={m.userId} className="ch-call-person" data-state={m.state}>
               <Avatar userId={m.userId} size={44} />
-              <span className="ch-call-person-name">{labelOf(m.userId)}</span>
+              <span className="ch-call-person-name">
+                <Marquee>{labelOf(m.userId)}</Marquee>
+              </span>
               <TitleBadge userId={m.userId} role={roleOf(m.userId)} />
               <span className="ch-call-person-state">{memberState(m)}</span>
               {hosting && (
@@ -271,7 +278,7 @@ export function CallOverlay() {
         <>
           <Avatar userId={call.userId} size={64} />
           <div className="ch-call-who">
-            {who}
+            <Marquee>{who}</Marquee>
             <TitleBadge userId={call.userId} role={roleOf(call.userId)} className="ch-title-badge" />
           </div>
         </>
@@ -286,7 +293,7 @@ export function CallOverlay() {
           .filter((m) => m.net)
           .map((m) => (
             <div key={m.userId} className="ch-call-net" data-flowing={m.net!.flowing}>
-              {group ? `${labelOf(m.userId)}: ` : ""}
+              {group ? `${fullLabelOf(m.userId)}: ` : ""}
               {netText(m.net!)}
             </div>
           ))}
@@ -320,7 +327,7 @@ export function CallOverlay() {
               }}
             >
               <Avatar userId={c.userId} size={28} />
-              <span>{contactLabel(c)}</span>
+              <Marquee>{contactLabel(c)}</Marquee>
             </button>
           ))}
         </div>

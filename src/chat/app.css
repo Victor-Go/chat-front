@@ -1626,6 +1626,9 @@ section > .ch-primary {
   opacity: 0.5;
 }
 .ch-call-who {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 18px;
   font-weight: 600;
   max-width: 100%;
