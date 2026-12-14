@@ -34,6 +34,8 @@ interface AdminUser {
   alias?: string;
   failedCount: number;
   suspended: boolean;
+  /** The duress code locked this account (the phone app): suspended, and its owner may be under coercion. */
+  duressLocked?: boolean;
   /** Bytes of files (voice messages and pictures) uploaded this (UTC) month. */
   fileBytes?: number;
   /** Messages sent this (UTC) month, and the monthly limit (null for the administrator); absent from an older server. */
@@ -367,7 +369,7 @@ function UsersView({ go }: { go: (v: View) => void }) {
             icon={<Avatar userId={u.userId} size={30} admin={u.role === "admin"} />}
             title={
               <>
-                @{u.handle}{u.alias ? ` [${u.alias}]` : ""} {u.role === "admin" && <TitleBadge userId={u.userId} role="admin" />} {u.suspended && <span className="ios-destructive">⏸</span>} {u.contactsBlocked && <span className="ch-tag">{a.manage.contactsBlockedTag}</span>} {u.role !== "admin" && u.canCall && <span className="ch-tag">{a.manage.canCallTag}</span>} {u.role !== "admin" && u.canConference && <span className="ch-tag">{a.manage.canConferenceTag}</span>}
+                @{u.handle}{u.alias ? ` [${u.alias}]` : ""} {u.role === "admin" && <TitleBadge userId={u.userId} role="admin" />} {u.duressLocked ? <span className="ch-tag ch-tag-bad">{a.manage.duressTag}</span> : u.suspended && <span className="ch-tag ch-tag-bad">{a.manage.suspendedState}</span>} {u.contactsBlocked && <span className="ch-tag">{a.manage.contactsBlockedTag}</span>} {u.role !== "admin" && u.canCall && <span className="ch-tag">{a.manage.canCallTag}</span>} {u.role !== "admin" && u.canConference && <span className="ch-tag">{a.manage.canConferenceTag}</span>}
               </>
             }
             subtitle={`${a.manage.lastLogin}: ${when(u.lastLoginAt)} · ${a.manage.loginsCount(u.loginCount)}${u.messageCount === undefined ? "" : ` · ${a.manage.messageSummary(u.messageCount, u.messageLimit ?? null)}`}${u.fileBytes ? ` · ${a.manage.fileSummary(formatBytes(u.fileBytes))}` : ""}`}
@@ -418,8 +420,9 @@ function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
         <Row title={a.manage.failures} value={user.failedCount} />
         {user.messageCount !== undefined && <Row title={a.manage.messageCountMonth} value={a.usageValue(user.messageCount, user.messageLimit ?? null)} />}
         <Row title={a.manage.fileBytesMonth} value={formatBytes(user.fileBytes ?? 0)} />
-        <Row title={a.manage.state} value={user.suspended ? a.manage.suspendedState : a.manage.activeState} />
+        <Row title={a.manage.state} value={user.duressLocked ? <span className="ios-destructive">{a.manage.duressTag}</span> : user.suspended ? a.manage.suspendedState : a.manage.activeState} />
       </Group>
+      {user.duressLocked && <ErrorBanner>{a.manage.duressNote}</ErrorBanner>}
       <Group header={a.manage.ips}>
         {user.ips.length === 0 && <Row title="–" />}
         {user.ips.map((x) => (

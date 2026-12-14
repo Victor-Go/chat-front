@@ -179,6 +179,10 @@ textarea:disabled {
   top: -0.15em;
 }
 
+.ch-tag.ch-tag-bad {
+  background: var(--ch-bad);
+}
+
 /* in a flex row (the 我的 page) the row already centres it */
 .ios-profile .ch-admin {
   top: 0;
