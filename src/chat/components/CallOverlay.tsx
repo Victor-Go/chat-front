@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Lock, Mic, MicOff, Phone, PhoneOff, UserPlus, Volume2 } from "lucide-react";
 import { LOUD_DEFAULT, LOUD_MAX, LOUD_MIN, PHONE_WIDTH, boostVoice, canBoost, canChooseOutput, keepScreenAwake, listOutputs, onOutputsChange, sendOutputTo, type Output } from "../callDevice";
 import { addToCall, answerCall, declineCall, endCallForAll, hangUpCall, removeFromCall, setCallMuted } from "../client";
-import { CALL_MAX_PEOPLE, contactLabel, nameText, useChat, type CallMember, type Contact } from "../store";
+import { CALL_MAX_PEOPLE, contactLabel, nameText, useChat, type CallMember } from "../store";
 import { useLang } from "../useChat";
 import { HoldToUnlock } from "./HoldToUnlock";
 import { Avatar, Marquee, TitleBadge } from "./ui";
@@ -18,9 +18,6 @@ function Elapsed({ since }: { since: number }) {
   const sec = Math.max(0, Math.floor((now - since) / 1000));
   return <>{`${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`}</>;
 }
-
-/** How somebody is named on the call screen: the private nickname alone when there is one, else the name (never both). */
-const callName = (c: Contact): string => c.nick || contactLabel({ ...c, nick: undefined });
 
 /** A phone or a tablet: a finger is its pointer. */
 const onPhone = (): boolean => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
@@ -201,15 +198,11 @@ export function CallOverlay() {
   }, [call]);
   if (!call) return null;
 
-  /** Everything known of the person, as in the contact list: name, code name (administrators only: the server says it only to them), nickname. */
-  const fullLabelOf = (userId: string): string => {
-    const c = contacts.find((x) => x.userId === userId);
-    return c ? contactLabel(c) : labelOf(userId);
-  };
   const roleOf = (userId: string): string | undefined => contacts.find((x) => x.userId === userId)?.role;
+  /** The name as everywhere: `@username [code name] (note)` (docs/display-rules.md in the server repository); a name that does not fit scrolls. */
   const labelOf = (userId: string): string => {
     const c = contacts.find((x) => x.userId === userId);
-    if (c) return callName(c);
+    if (c) return contactLabel(c);
     const s = call.seen?.find((x) => x.userId === userId);
     return s ? nameText(s.handle, s.aliased) : "";
   };
@@ -295,7 +288,7 @@ export function CallOverlay() {
           .filter((m) => m.net)
           .map((m) => (
             <div key={m.userId} className="ch-call-net" data-flowing={m.net!.flowing}>
-              {group ? `${fullLabelOf(m.userId)}: ` : ""}
+              {group ? `${labelOf(m.userId)}: ` : ""}
               {netText(m.net!)}
             </div>
           ))}
