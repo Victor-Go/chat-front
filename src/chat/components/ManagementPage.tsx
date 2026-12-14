@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Cloud, Contact, KeyRound, Lock, ScrollText, SlidersHorizontal, Ticket, Timer, UserCheck, Users } from "lucide-react";
+import { Activity, Cloud, Contact, FlaskConical, KeyRound, Lock, ScrollText, SlidersHorizontal, Ticket, Timer, UserCheck, Users } from "lucide-react";
 import { ADMIN_LOCK_MS, lockAdmin, markAdminAction, unlockedNow, useAdminLock } from "../adminLock";
 import { ApiError, adminDeleteUser, rawApi, unlockAdmin, wipeEverything, type Progress } from "../client";
 import { formatBytes, formatClock, formatDay } from "../format";
@@ -158,7 +158,7 @@ interface AwsState {
   nextAt: number;
 }
 
-type View = { k: "root" } | { k: "aws" } | { k: "jobs" } | { k: "epochs" } | { k: "wipe"; scope: "messages" | "favorites" } | { k: "wipeAll" } | { k: "users" } | { k: "user"; user: AdminUser } | { k: "invites" } | { k: "cards" } | { k: "config" } | { k: "status" } | { k: "statusReads" } | { k: "statusWrites" } | { k: "statusRejected" } | { k: "audit" } | { k: "starter" };
+type View = { k: "root" } | { k: "aws" } | { k: "jobs" } | { k: "epochs" } | { k: "wipe"; scope: "messages" | "favorites" } | { k: "wipeAll" } | { k: "users" } | { k: "user"; user: AdminUser } | { k: "invites" } | { k: "cards" } | { k: "config" } | { k: "status" } | { k: "statusReads" } | { k: "statusWrites" } | { k: "statusRejected" } | { k: "audit" } | { k: "starter" } | { k: "test" };
 
 /** Each screen has its own address (so the back gesture works); the selected user rides along in memory, never in the address. */
 function addressOf(v: View): { path: string; payload?: unknown } {
@@ -173,6 +173,7 @@ function addressOf(v: View): { path: string; payload?: unknown } {
     case "status":
     case "audit":
     case "starter":
+    case "test":
       return { path: PATH.managementPage(v.k) };
     case "statusReads":
       return { path: PATH.managementPage("status/reads") };
@@ -204,6 +205,7 @@ function viewAt(path: string, payload: unknown): View {
     case "status":
     case "audit":
     case "starter":
+    case "test":
       return { k: name };
     case "status/reads":
       return { k: "statusReads" };
@@ -1384,6 +1386,40 @@ function StarterView({ go }: { go: (v: View) => void }) {
   );
 }
 
+/** Switches for trying things out, typed as commands. What is switched on lives in memory and is gone after signing out. */
+function TestView({ go }: { go: (v: View) => void }) {
+  const { a } = useLang();
+  const msgNumbers = useChat((s) => s.msgNumbers);
+  const userIds = useChat((s) => s.userIds);
+  const [command, setCommand] = useState("");
+  const submit = () => {
+    // Commands are matched exactly, upper and lower case included.
+    const [verb, name, ...rest] = command.trim().split(/\s+/);
+    const key = name === "msg_number" ? "msgNumbers" : name === "userid" ? "userIds" : null;
+    const known = (verb === "activate" || verb === "deactivate") && key !== null && rest.length === 0;
+    // Anything else does nothing and says nothing: the page gives no clue about what can be typed.
+    if (!known) return;
+    useChat.setState({ [key]: verb === "activate" });
+    setCommand("");
+  };
+  return (
+    <Page title={a.manage.test} onBack={() => go({ k: "root" })} backLabel={a.manage.title}>
+      <Group>
+        <FormRow>
+          <input className="ch-input" value={command} aria-label={a.manage.testCommand} {...NO_AUTOFILL} autoCapitalize="none" spellCheck={false} onChange={(e) => setCommand(e.target.value)} onKeyDown={onEnter(submit)} />
+        </FormRow>
+        <Row title={a.manage.testRun} center onClick={submit} />
+      </Group>
+      {(msgNumbers || userIds) && (
+        <Group>
+          {msgNumbers && <Row title="msg_number" value={a.manage.switchOn} />}
+          {userIds && <Row title="userid" value={a.manage.switchOn} />}
+        </Group>
+      )}
+    </Page>
+  );
+}
+
 /** The permission each management screen needs (the server checks every call anyway; this only keeps the page from showing what would be refused). */
 export const VIEW_PERMISSION: Record<string, string | null> = {
   root: null,
@@ -1400,6 +1436,7 @@ export const VIEW_PERMISSION: Record<string, string | null> = {
   status: "status",
   audit: "audit",
   starter: "starter",
+  test: null,
 };
 
 /** Management as an iOS-style stack: a list of sections, each a page, behind a password lock that closes after five idle minutes. */
@@ -1473,6 +1510,8 @@ export function ManagementPage() {
       return <AuditView go={setView} />;
     case "starter":
       return <StarterView go={setView} />;
+    case "test":
+      return <TestView go={setView} />;
     default:
       return (
         <Page title={a.manage.title}>
@@ -1494,6 +1533,9 @@ export function ManagementPage() {
               {can("audit") && <Row icon={<Icon color="#5856d6"><ScrollText size={18} /></Icon>} title={a.manage.audit} chevron onClick={() => setView({ k: "audit" })} />}
             </Group>
           )}
+          <Group>
+            <Row icon={<Icon color="#64d2ff"><FlaskConical size={18} /></Icon>} title={a.manage.test} chevron onClick={() => setView({ k: "test" })} />
+          </Group>
           <Group footer={a.manage.lockedHint}>
             <Row icon={<Icon color="#ff3b30"><Lock size={18} /></Icon>} title={a.manage.lockNow} onClick={lockAdmin} />
           </Group>

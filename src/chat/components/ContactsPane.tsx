@@ -165,6 +165,7 @@ export function ContactsPane() {
   const [busy, setBusy] = useState<string | null>(null);
   const [answerError, setAnswerError] = useState<string | null>(null);
   const canCreateGroup = useCan("groups.create");
+  const userIds = useChat((s) => s.userIds);
   // One answer at a time: both buttons stay disabled until the server has replied, so a request cannot be accepted or declined twice.
   const answer = (id: string, fn: (id: string) => Promise<void>) => {
     if (busy !== null) return;
@@ -183,6 +184,7 @@ export function ContactsPane() {
             <Marquee>{title}</Marquee>
             {badge && <TitleBadge userId={userId} role="admin" />}
           </div>
+          {userIds && !group && <div className="ch-hint ch-userid">{userId}</div>}
           {sub && <div className="ch-hint">{sub}</div>}
         </div>
         {(unread[id] ?? 0) > 0 && (

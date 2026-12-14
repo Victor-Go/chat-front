@@ -271,6 +271,10 @@ export interface ChatState {
   lastActive: Record<string, number>;
   /** The voice call on screen, if any (callFlow.ts). Memory only. */
   call: CallView | null;
+  /** Show every message's sequence number and the chat's id (a test switch on the management page). Memory only. */
+  msgNumbers: boolean;
+  /** Show each contact's user id in the contact list (a test switch, like msgNumbers). */
+  userIds: boolean;
 }
 
 /** Whether the signed-in account holds this permission (as the server listed it; the server checks every call as well). */
@@ -349,6 +353,8 @@ export const initialState: ChatState = {
   olderMore: {},
   lastActive: {},
   call: null,
+  msgNumbers: false,
+  userIds: false,
 };
 
 export const useChat = create<ChatState>(() => initialState);

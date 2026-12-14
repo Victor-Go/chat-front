@@ -100,7 +100,7 @@ const isWide = (): boolean => typeof window.matchMedia === "function" && window.
 
 export function Conversation() {
   const { lang, a } = useLang();
-  const { activeConv, contacts, groups, messages, me, retentionDays, favorites, reads, olderMore, official } = useChat();
+  const { activeConv, contacts, groups, messages, me, retentionDays, favorites, reads, olderMore, official, msgNumbers } = useChat();
   // Drafts live in memory only, one per conversation, so switching chats keeps what was typed.
   const draft = useChat((s) => (s.activeConv ? (s.drafts[s.activeConv] ?? "") : ""));
   const setDraft = (text: string) => {
@@ -635,6 +635,8 @@ export function Conversation() {
     setDraft("");
     setCaret(0);
   };
+  // The number a message is stored under, for the test switch; a message still on its way has none yet.
+  const numberOf = (m: Msg) => msgNumbers && m.seq > 0 && <b className="ch-seq">#{m.seq}</b>;
   const favId = (m: Msg) => `${activeConv}.${m.id}`.slice(0, 70);
 
   return (
@@ -662,6 +664,7 @@ export function Conversation() {
             {contact && <TitleBadge userId={contact.userId} role={contact.role} />}
           </div>
           <div className="ch-hint">{isOfficial ? a.officialNote : group ? a.memberCount(group.members.length) : a.encryptedNote}</div>
+          {msgNumbers && <div className="ch-hint ch-convid">ID {activeConv}</div>}
         </div>
         {canCall && contact && !contact.deleted && !isOfficial && (
           <button type="button" className="ch-icon" aria-label={a.call.start} disabled={inCall} onClick={() => void startCall(contact.userId)}>
@@ -676,7 +679,7 @@ export function Conversation() {
       </header>
 
       <div
-        className={"ch-messages" + (selecting ? " ch-selecting" : "") + (box ? " ch-dragging" : "")}
+        className={"ch-messages" + (selecting ? " ch-selecting" : "") + (box ? " ch-dragging" : "") + (msgNumbers ? " ch-numbered" : "")}
         ref={listRef}
         onScroll={(e) => {
           pinUpdateRef.current();
@@ -709,6 +712,7 @@ export function Conversation() {
               {newDay && <div className="ch-day" data-day-t={m.time}>{formatDay(m.time, now, lang, { today: a.today, yesterday: a.yesterday })}</div>}
               {m.deleted ? (
                 <div className="ch-system" role="note" data-lost="deleted">
+                  {numberOf(m)}
                   <Trash2 size={16} aria-hidden="true" />
                   <strong>{a.messageDeleted}</strong>
                   <span>
@@ -738,11 +742,13 @@ export function Conversation() {
                       {picked.has(m.seq) && <Check size={16} aria-hidden="true" />}
                     </button>
                   )}
+                  {numberOf(m)}
                   <OfficialMessage m={m} selecting={selecting} />
                 </div>
               ) : !m.payload ? (
                 // A destroyed or unverifiable message is a full-width system card with an icon, which no message text can imitate (text only ever appears in a bubble).
                 <div className="ch-system" role="note" data-lost={m.lost ?? "unverified"}>
+                  {numberOf(m)}
                   {m.lost === "destroyed" ? <ShieldOff size={16} aria-hidden="true" /> : <ShieldAlert size={16} aria-hidden="true" />}
                   <strong>{m.lost === "destroyed" ? a.undecryptable : a.unverified}</strong>
                   <span>
@@ -783,6 +789,7 @@ export function Conversation() {
                   <Avatar userId={m.senderId} size={32} admin={m.role === "admin"} />
                 )}
                 <div className={"ch-msg" + (m.mine ? " ch-mine" : "") + (m.payload ? "" : " ch-gone") + (m.payload?.k === "image" ? " ch-has-image" : "")}>
+                  {numberOf(m)}
                   {!m.mine && group && (
                     <div className="ch-sender ch-name-line">
                       <Marquee>{labelOf(m.senderId, whoOf(m))}</Marquee>
