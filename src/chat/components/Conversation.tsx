@@ -15,7 +15,7 @@ import { callsSupported } from "../net/call";
 import { CallBubble } from "./CallBubble";
 import { ContactInfo } from "./ContactInfo";
 import { GroupInfo } from "./GroupInfo";
-import { splitLinks } from "../links";
+import { isOwnSite, splitLinks } from "../links";
 import { quoteInto, splitBlocks, splitBold } from "../richText";
 import { DELETE_MAX, canDelete, deletionOff, moderatesGroup } from "../selection";
 import { Avatar, Marquee, Modal, TitleBadge } from "./ui";
@@ -120,6 +120,8 @@ export function Conversation() {
   const canCall = useChat((s) => s.account.canCall) && callsSupported();
   const inCall = useChat((s) => s.call !== null);
   const [link, setLink] = useState<string | null>(null);
+  // Our own sites open at once; any other address waits for the confirmation.
+  const openLink = (href: string) => (isOwnSite(href) ? void window.open(href, "_blank", "noopener,noreferrer") : setLink(href));
   const [favError, setFavError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   // Messages whose favourite star is being saved or removed; the star ignores taps until that finishes.
@@ -798,7 +800,7 @@ export function Conversation() {
                   )}
                   {m.payload?.k === "text" ? (
                     <div className="ch-text">
-                      <MessageText text={m.payload.text} handles={memberHandles} me={me.handle} onLink={setLink} />
+                      <MessageText text={m.payload.text} handles={memberHandles} me={me.handle} onLink={openLink} />
                     </div>
                   ) : m.payload?.k === "voice" ? (
                     <VoiceBubble conv={activeConv} m={m} />

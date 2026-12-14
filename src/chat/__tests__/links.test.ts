@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitLinks } from "../links";
+import { isOwnSite, splitLinks } from "../links";
 
 describe("splitLinks", () => {
   it("finds http(s) links and leaves the rest as text", () => {
@@ -37,4 +37,24 @@ describe("splitLinks", () => {
       expect(splitLinks(text).every((p) => p.href === null), text).toBe(true);
     }
   });
+});
+
+describe("isOwnSite", () => {
+  it.each([
+    "https://victor-go.github.io/scan/?x=1",
+    "https://Victor-Go.github.io/",
+    "https://www.cubicinnovative.com/chat/",
+    "https://cubicinnovative.com",
+    "https://api.waterwoodgames.com/x",
+  ])("%s is ours", (u) => expect(isOwnSite(u)).toBe(true));
+  it.each([
+    "http://victor-go.github.io/",
+    "https://other.github.io/",
+    "https://victor-go.github.io.evil.com/",
+    "https://evilcubicinnovative.com/",
+    "https://cubicinnovative.com.evil.com/",
+    "https://victor-go.github.io@evil.com/",
+    "https://user:pw@www.cubicinnovative.com/",
+    "not a url",
+  ])("%s is not", (u) => expect(isOwnSite(u)).toBe(false));
 });

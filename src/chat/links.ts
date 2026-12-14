@@ -54,3 +54,19 @@ export function splitLinks(text: string): LinkPiece[] {
   if (last < text.length) out.push({ text: text.slice(last), href: null });
   return out;
 }
+
+/** Our own sites: the GitHub Pages copy (that one name only: anybody can have a name under github.io) and the two Vercel domains with their subdomains. */
+const OWN_HOSTS = ["victor-go.github.io"];
+const OWN_DOMAINS = ["cubicinnovative.com", "waterwoodgames.com"];
+
+/** Whether an address is on one of our own sites (https only), so it opens without the warning meant for strangers' links. */
+export function isOwnSite(href: string): boolean {
+  try {
+    const u = new URL(href);
+    if (u.protocol !== "https:" || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase().replace(/\.$/, "");
+    return OWN_HOSTS.includes(h) || OWN_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
