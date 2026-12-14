@@ -264,7 +264,9 @@ export function CallOverlay() {
               <span className="ch-call-person-name">
                 <Marquee>{labelOf(m.userId)}</Marquee>
               </span>
-              <TitleBadge userId={m.userId} role={roleOf(m.userId)} />
+              <span className="ch-call-person-badge">
+                <TitleBadge userId={m.userId} role={roleOf(m.userId)} />
+              </span>
               <span className="ch-call-person-state">{memberState(m)}</span>
               {hosting && (
                 <button type="button" className="ch-call-person-remove" aria-label={`${a.call.remove} ${labelOf(m.userId)}`} onClick={twice(m.userId, () => removeFromCall(m.userId))}>

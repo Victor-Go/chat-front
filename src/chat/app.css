@@ -1786,6 +1786,13 @@ section > .ch-primary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ch-call-person-badge {
+  /* always there, empty or not, so that the cards of people with and without a badge have the same rows and their buttons line up */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+}
 .ch-call-person-state {
   font-size: 11px;
   color: var(--ch-muted);
