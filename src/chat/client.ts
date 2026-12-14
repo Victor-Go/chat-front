@@ -45,7 +45,7 @@ export interface Progress {
 }
 export type OnProgress = (p: Progress) => void;
 
-interface SessionPayload {
+export interface SessionPayload {
   sessionToken: string;
   userId: string;
   handle: string;
@@ -268,6 +268,16 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
     lock(null);
     throw e;
   }
+}
+
+/**
+ * For a host that can prove the person without the password (the Android app's short code): the master key it may keep, and signing
+ * in with a session the server opened for it and that key. The web page uses neither.
+ */
+export const masterKey = (): Uint8Array | null => s.mk?.slice() ?? null;
+export async function resume(session: SessionPayload, mk: Uint8Array, onProgress: OnProgress = () => {}): Promise<void> {
+  api().token = session.sessionToken;
+  await establish(session, mk, null, onProgress);
 }
 
 /**
