@@ -2,7 +2,7 @@
 // The operator's tool for the signed address list (src/chat/net/endpoints.ts). The private key never goes in the repository.
 //
 //   node scripts/chat-endpoints.mjs keygen  <private-key.pem>            makes a key pair; prints the PUBLIC key for the build
-//   node scripts/chat-endpoints.mjs sign    <private-key.pem> [options]   writes public/chat/endpoints.json (signed, seq = previous + 1)
+//   node scripts/chat-endpoints.mjs sign    <private-key.pem> [options]   writes public/chat/endpoints.json (signed, seq = the time)
 //        --api  https://api.example.com,https://api2.example.com         (default: the addresses already in the file)
 //        --ws   wss://ws.example.com,wss://ws2.example.com
 //   node scripts/chat-endpoints.mjs verify  <public-key-base64>           checks public/chat/endpoints.json
@@ -45,7 +45,9 @@ if (cmd === "keygen") {
   if (!arg) fail("usage: sign <private-key.pem> [--api a,b] [--ws a,b]");
   const o = options(rest);
   const prev = read();
-  const next = { seq: prev.seq + 1, api: o.api !== undefined ? list(o.api) : prev.api, ws: o.ws !== undefined ? list(o.ws) : prev.ws };
+  // The time, so that whichever was signed last wins, here or on the management page.
+  const seq = Math.max(prev.seq + 1, Math.floor(Date.now() / 1000));
+  const next = { seq, api: o.api !== undefined ? list(o.api) : prev.api, ws: o.ws !== undefined ? list(o.ws) : prev.ws };
   for (const u of next.api) if (!u.startsWith("https://")) fail(`api address must be https: ${u}`);
   for (const u of next.ws) if (!u.startsWith("wss://")) fail(`ws address must be wss: ${u}`);
   const privateKey = createPrivateKey(readFileSync(arg));
@@ -53,6 +55,7 @@ if (cmd === "keygen") {
   writeFileSync(FILE, JSON.stringify({ v: 1, ...next, sig }, null, 2) + "\n");
   console.log(`written ${FILE}: seq ${next.seq}, ${next.api.length} api, ${next.ws.length} ws`);
   console.log(`public key of this signature: ${rawPublic(createPublicKey(privateKey)).toString("base64")}`);
+  console.log(`the same list as one line, to paste into the app:\n${Buffer.from(JSON.stringify({ v: 1, ...next, sig })).toString("base64")}`);
 } else if (cmd === "verify") {
   if (!arg) fail("usage: verify <public-key-base64>");
   const e = read();

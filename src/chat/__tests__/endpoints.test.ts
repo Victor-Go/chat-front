@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { generateKeyPairSync, sign, webcrypto } from "node:crypto";
-import { canonical, fetchSigned, mergePool, verifyEndpoints, type SignedEndpoints } from "../net/endpoints";
+import { canonical, fetchSigned, importEndpoints, makeEndpointText, mergePool, onPoolsChanged, refreshEndpoints, verifyEndpoints, type SignedEndpoints } from "../net/endpoints";
+import { getConfig, setPools } from "../config";
 import { connectSrc, hostMatches, parseSignedConfig } from "../csp";
 
 const subtle = webcrypto.subtle as unknown as SubtleCrypto;
@@ -144,5 +145,70 @@ describe("name families and the page's connect-src", () => {
       }),
     ).toBe("https://a.example.com wss://b.example.com https://b.example.com 'self' https://x.example.org https://*.example.com wss://*.example.com");
     expect(connectSrc(undefined, undefined, undefined, { sources: undefined, hosts: undefined })).toBe("'none'");
+  });
+});
+
+describe("a list kept, pasted and made (the phone app)", () => {
+  const PEM = pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+  const BUILT = "https://api.example.com";
+  const line = async (now: number, api = "https://elsewhere.example.net") => {
+    const made = await makeEndpointText({ api, ws: "wss://ws.elsewhere.example.net", privateKey: PEM, now }, subtle);
+    if (!made.ok) throw new Error(made.why);
+    return made.text;
+  };
+  const memory = () => {
+    let kept: string | null = null;
+    return { load: async () => kept, save: async (t: string) => void (kept = t), get: () => kept };
+  };
+  beforeEach(() => {
+    vi.stubEnv("VITE_CHAT_API", BUILT);
+    vi.stubEnv("VITE_CHAT_WS", "wss://ws.example.com");
+    vi.stubEnv("VITE_CHAT_ENDPOINTS_KEY", KEY);
+    vi.stubEnv("VITE_CHAT_ENDPOINT_HOSTS", "*.example.com");
+    setPools(null);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    setPools(null);
+  });
+  const offline = vi.fn(async () => {
+    throw new TypeError("Failed to fetch");
+  }) as unknown as typeof fetch;
+
+  it("takes a pasted line, wraps and all, allows any host for the app only, and keeps it", async () => {
+    const text = await line(2_000_000);
+    const store = memory();
+    const changed = vi.fn();
+    const off = onPoolsChanged(changed);
+    const wrapped = text.replace(/(.{40})/g, "$1\n ");
+    expect(await importEndpoints(wrapped, { subtle, store, anyHost: true })).toBe("ok");
+    off();
+    expect(getConfig().api).toEqual(["https://elsewhere.example.net", BUILT]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    setPools(null);
+    await refreshEndpoints({ subtle, store, anyHost: true, fetchImpl: offline, origin: "https://page.example.com" });
+    expect(getConfig().api).toEqual(["https://elsewhere.example.net", BUILT]);
+    setPools(null);
+    expect(await importEndpoints(text, { subtle })).toBe("ok");
+    expect(getConfig().api).toEqual([BUILT]);
+  });
+
+  it("refuses an older line, a damaged one and one signed with another key", async () => {
+    expect(await importEndpoints(await line(3_000_000), { subtle, anyHost: true })).toBe("ok");
+    expect(await importEndpoints(await line(2_000_000, "https://old.example.net"), { subtle, anyHost: true })).toBe("old");
+    expect(await importEndpoints("not a line", { subtle, anyHost: true })).toBe("invalid");
+    const other = generateKeyPairSync("ed25519");
+    const forged = btoa(JSON.stringify(signed(list(9_999_999), other.privateKey)));
+    expect(await importEndpoints(forged, { subtle, anyHost: true })).toBe("invalid");
+    expect(getConfig().api[0]).toBe("https://elsewhere.example.net");
+  });
+
+  it("makes a line only from usable addresses and the trusted key", async () => {
+    const input = { api: BUILT, ws: "wss://ws.example.com", privateKey: PEM };
+    expect(await makeEndpointText({ ...input, api: "http://api.example.com" }, subtle)).toEqual({ ok: false, why: "api" });
+    expect(await makeEndpointText({ ...input, ws: "" }, subtle)).toEqual({ ok: false, why: "ws" });
+    expect(await makeEndpointText({ ...input, privateKey: "nonsense" }, subtle)).toEqual({ ok: false, why: "key" });
+    const other = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+    expect(await makeEndpointText({ ...input, privateKey: other }, subtle)).toEqual({ ok: false, why: "wrongKey" });
   });
 });

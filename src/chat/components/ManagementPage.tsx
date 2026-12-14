@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Cloud, Contact, FlaskConical, KeyRound, Lock, ScrollText, SlidersHorizontal, Ticket, Timer, UserCheck, Users } from "lucide-react";
+import { Activity, Cloud, Contact, FlaskConical, KeyRound, Lock, Route, ScrollText, SlidersHorizontal, Ticket, Timer, UserCheck, Users } from "lucide-react";
 import { ADMIN_LOCK_MS, lockAdmin, markAdminAction, unlockedNow, useAdminLock } from "../adminLock";
 import { ApiError, adminDeleteUser, rawApi, unlockAdmin, wipeEverything, type Progress } from "../client";
 import { formatBytes, formatClock, formatDay } from "../format";
@@ -9,6 +9,7 @@ import { PATH, go as navigate, useLocation } from "../route";
 import { GROUP_MAX, useCan, useChat } from "../store";
 import { useLang } from "../useChat";
 import { Alert, ErrorBanner, FormRow, Group, Icon, Page, Row, SwitchRow } from "./ios";
+import { AddressPage } from "./AddressPage";
 import { AliasEditor } from "./AliasEditor";
 import { NO_AUTOFILL } from "./noAutofill";
 import { Secret } from "./Secret";
@@ -160,7 +161,7 @@ interface AwsState {
   nextAt: number;
 }
 
-type View = { k: "root" } | { k: "aws" } | { k: "jobs" } | { k: "epochs" } | { k: "wipe"; scope: "messages" | "favorites" } | { k: "wipeAll" } | { k: "users" } | { k: "user"; user: AdminUser } | { k: "invites" } | { k: "cards" } | { k: "config" } | { k: "status" } | { k: "statusReads" } | { k: "statusWrites" } | { k: "statusRejected" } | { k: "audit" } | { k: "starter" } | { k: "test" };
+type View = { k: "root" } | { k: "aws" } | { k: "jobs" } | { k: "epochs" } | { k: "wipe"; scope: "messages" | "favorites" } | { k: "wipeAll" } | { k: "users" } | { k: "user"; user: AdminUser } | { k: "invites" } | { k: "cards" } | { k: "config" } | { k: "status" } | { k: "statusReads" } | { k: "statusWrites" } | { k: "statusRejected" } | { k: "audit" } | { k: "starter" } | { k: "test" } | { k: "addresses" };
 
 /** Each screen has its own address (so the back gesture works); the selected user rides along in memory, never in the address. */
 function addressOf(v: View): { path: string; payload?: unknown } {
@@ -176,6 +177,7 @@ function addressOf(v: View): { path: string; payload?: unknown } {
     case "audit":
     case "starter":
     case "test":
+    case "addresses":
       return { path: PATH.managementPage(v.k) };
     case "statusReads":
       return { path: PATH.managementPage("status/reads") };
@@ -208,6 +210,7 @@ function viewAt(path: string, payload: unknown): View {
     case "audit":
     case "starter":
     case "test":
+    case "addresses":
       return { k: name };
     case "status/reads":
       return { k: "statusReads" };
@@ -1431,6 +1434,7 @@ export const VIEW_PERMISSION: Record<string, string | null> = {
   invites: "invites",
   cards: "cards",
   config: "config",
+  addresses: "config",
   epochs: "epochs",
   wipe: "wipe",
   wipeAll: "wipe_all",
@@ -1513,6 +1517,8 @@ export function ManagementPage() {
       return <AuditView go={setView} />;
     case "starter":
       return <StarterView go={setView} />;
+    case "addresses":
+      return <AddressPage onBack={() => setView({ k: "root" })} />;
     case "test":
       return <TestView go={setView} />;
     default:
@@ -1525,6 +1531,7 @@ export function ManagementPage() {
               {can("cards") && <Row icon={<Icon color="#30b0c7"><Contact size={18} /></Icon>} title={a.manage.cards} chevron onClick={() => setView({ k: "cards" })} />}
               {can("starter") && <Row icon={<Icon color="#ff2d55"><UserCheck size={18} /></Icon>} title={a.manage.starter} chevron onClick={() => setView({ k: "starter" })} />}
               {can("config") && <Row icon={<Icon color="#8e8e93"><SlidersHorizontal size={18} /></Icon>} title={a.manage.config} chevron onClick={() => setView({ k: "config" })} />}
+              {can("config") && <Row icon={<Icon color="#0a84ff"><Route size={18} /></Icon>} title={a.manage.address.title} chevron onClick={() => setView({ k: "addresses" })} />}
             </Group>
           )}
           {(can("status") || can("epochs") || can("jobs") || can("audit") || can("aws")) && (

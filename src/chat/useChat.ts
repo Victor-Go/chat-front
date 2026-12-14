@@ -5,6 +5,7 @@ import { appMessages, type AppMessages } from "./i18nApp";
 import { setLang, useLangStore } from "./lang";
 import { checkHealth, probeWsPool, summarize, type Connectivity, type HealthState, type WsState } from "./net/health";
 import { setPreferredWs } from "./net/preferred";
+import { onPoolsChanged } from "./net/endpoints";
 
 /** The shared UI language (memory only; starts from the browser, the vault may override it after sign-in). */
 export function useLang(): { lang: Lang; m: Messages; a: AppMessages; toggle: () => void } {
@@ -20,8 +21,12 @@ export function useLang(): { lang: Lang; m: Messages; a: AppMessages; toggle: ()
  * (`ws`, one plain HTTPS request to the live-channel host), both pools in parallel. `connectivity` is what the two together mean for the person.
  */
 export function useHealth(): { state: HealthState; ws: WsState; connectivity: Connectivity; recheck: () => void } {
-  // The pools are new arrays on every getConfig(): they must be taken once, or the effect below would run on every render.
-  const pools = useMemo(() => getConfig(), []);
+  // The pools are new arrays on every getConfig(): they must be taken once (and again when a newer signed list arrives), or the effect below
+  // would run on every render.
+  const [moved, setMoved] = useState(0);
+  useEffect(() => onPoolsChanged(() => setMoved((n) => n + 1)), []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `moved` is the reason to read again
+  const pools = useMemo(() => getConfig(), [moved]);
   const [state, setState] = useState<HealthState>(pools.api.length ? { kind: "checking" } : { kind: "unconfigured" });
   const [ws, setWs] = useState<WsState>(pools.ws.length ? { kind: "checking" } : { kind: "unconfigured" });
   const [round, setRound] = useState(0);

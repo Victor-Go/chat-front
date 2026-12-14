@@ -128,18 +128,28 @@ const s = {
   notifyTitle: (_handle: string) => "",
   callTitle: (_handle: string) => "",
   lockNotice: (_why: LockWhy) => "",
+  unreachable: () => {},
 };
 
 /** For the tests only: the module's state, so that a test can give it a key and a socket without running a sign-in. */
 export const testHooks = { s };
 
-export function configure(api: Api | null, wsUrls: string[] | null, texts: { notifyTitle: (handle: string) => string; callTitle?: (handle: string) => string; lockNotice: (why: LockWhy) => string }): void {
+export function configure(api: Api | null, wsUrls: string[] | null, texts: { notifyTitle: (handle: string) => string; callTitle?: (handle: string) => string; lockNotice: (why: LockWhy) => string; unreachable?: () => void }): void {
   s.api = api;
-  s.wsUrls = wsUrls ?? [];
+  s.wsUrls = [...(wsUrls ?? [])];
+  s.unreachable = texts.unreachable ?? (() => {});
+  if (api) api.onUnreachable = () => s.unreachable();
   s.notifyTitle = texts.notifyTitle;
   s.callTitle = texts.callTitle ?? texts.notifyTitle;
   s.lockNotice = texts.lockNotice;
   if (api) api.onUnauthorized = () => lock(s.lockNotice("expired"));
+}
+
+/** New addresses of the same server, taken on without ending the session; the open socket stays until it drops. */
+export function updateLanes(apiBases: string[], wsUrls: string[]): void {
+  s.api?.setBases(apiBases);
+  // In place: the socket of a signed-in session holds this very list.
+  if (wsUrls.length) s.wsUrls.splice(0, s.wsUrls.length, ...wsUrls);
 }
 
 const api = (): Api => {
@@ -242,6 +252,7 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
     const sock: ChatSocket = new ChatSocket({
       urls: s.wsUrls.length ? s.wsUrls : [a.base.replace(/^http/, "ws") + "/ws"],
       startIndex: getPreferredWs,
+      onRoundFailed: () => s.unreachable(),
       getTicket: async () => (await a.post<{ ticket: string }>("/auth/ws-ticket")).ticket,
       onFrame: (f) => mine() && void onFrame(f),
       onState: (socket) => {

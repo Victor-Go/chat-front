@@ -35,7 +35,10 @@ export class Api {
   /** Called when the server says the session is gone, so the app can lock. */
   onUnauthorized: (() => void) | null = null;
 
-  private readonly bases: string[];
+  /** Called when a request reached no server: the addresses may have moved. */
+  onUnreachable: (() => void) | null = null;
+
+  private bases: string[];
   private active = 0;
   /** The pool probe of the moment (shared by every request that waits for it); null when the choice must be made again. */
   private choice: Promise<void> | null = null;
@@ -51,10 +54,19 @@ export class Api {
     return this.bases[this.active];
   }
 
+  /** Another pool for the same server (a newer signed list). The session goes on. */
+  setBases(bases: string[]): void {
+    if (bases.length === 0) return;
+    this.bases = [...bases];
+    this.active = 0;
+    this.choice = null;
+  }
+
   private choose(): Promise<void> {
     if (this.bases.length < 2) return Promise.resolve();
-    this.choice ??= this.probe(this.bases).then(({ index }) => {
-      this.active = index;
+    const asked = this.bases;
+    this.choice ??= this.probe(asked).then(({ index }) => {
+      if (this.bases === asked) this.active = index;
     });
     return this.choice;
   }
@@ -66,7 +78,9 @@ export class Api {
       return await this.attempt<T>(method, path, body, opts);
     } catch (e) {
       // Status 0 is "no answer at all" (network, timeout): that is when another address may help. Any answer, even an error, is the server's.
-      if (!(e instanceof ApiError) || e.status !== 0 || this.bases.length < 2) throw e;
+      if (!(e instanceof ApiError) || e.status !== 0) throw e;
+      this.onUnreachable?.();
+      if (this.bases.length < 2) throw e;
       this.choice = null;
       await this.choose();
       if (method !== "GET") throw e;

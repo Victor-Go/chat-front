@@ -29,6 +29,8 @@ interface Options {
   onFinal: (reason: string) => void;
   /** Which address of the pool a new `start()` begins with (default: the first). The page's connectivity check says which one answered. */
   startIndex?: () => number;
+  /** A whole round of the pool never opened: the addresses may have moved. `urls` may be changed in place. */
+  onRoundFailed?: () => void;
 }
 
 /**
@@ -142,7 +144,7 @@ export class ChatSocket {
       return this.retry();
     }
     if (this.stopped) return;
-    const ws = new WebSocket(`${this.o.urls[this.index]}?ticket=${encodeURIComponent(ticket)}`);
+    const ws = new WebSocket(`${this.o.urls[this.index % this.o.urls.length]}?ticket=${encodeURIComponent(ticket)}`);
     this.ws = ws;
     let opened = false;
     // An address that neither opens nor fails (a black hole) would hold the whole pool up: give it a limit, closing fires onclose below.
@@ -174,11 +176,13 @@ export class ChatSocket {
       if (this.ws === ws) this.ws = null;
       if (this.stopped) return;
       if (FINAL_CLOSES.has(e.code)) return this.final(e.reason);
-      if (opened || this.o.urls.length < 2) return this.retry();
+      if (opened) return this.retry();
       // Never opened: the next address, at once, until a whole round of the pool has failed; then the usual backoff.
       this.misses++;
       this.index = (this.index + 1) % this.o.urls.length;
-      this.retry(this.misses % this.o.urls.length !== 0);
+      const round = this.misses % this.o.urls.length === 0;
+      if (round) this.o.onRoundFailed?.();
+      this.retry(!round);
     };
   }
 

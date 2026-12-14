@@ -12,10 +12,15 @@ export interface ChatConfig {
 }
 
 /** Addresses that the signed list added in front of the build's own (memory only, set by net/endpoints.ts before the page is shown). */
-let override: { api: string[]; ws: string[] } | null = null;
+let override: { api: string[]; ws: string[]; seq?: number } | null = null;
 
-export function setPools(pools: { api: string[]; ws: string[] } | null): void {
+export function setPools(pools: { api: string[]; ws: string[]; seq?: number } | null): void {
   override = pools;
+}
+
+/** The number of the signed list in use; -1 when the addresses are the build's own. */
+export function signedSeq(): number {
+  return override?.seq ?? -1;
 }
 
 /**

@@ -627,3 +627,13 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.ios-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
+  word-break: break-all;
+}
