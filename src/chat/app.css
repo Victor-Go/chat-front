@@ -164,6 +164,21 @@ textarea:disabled {
   top: -0.15em;
 }
 
+/* A status tag (calls, meetings, blocked): green, so that it is never taken for the administrator's blue or the owner's gold (docs/display-rules.md in the server repository). */
+.ch-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: #1f9d55;
+  color: #fff;
+  vertical-align: middle;
+  position: relative;
+  top: -0.15em;
+}
+
 /* in a flex row (the 我的 page) the row already centres it */
 .ios-profile .ch-admin {
   top: 0;

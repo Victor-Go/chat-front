@@ -365,7 +365,7 @@ function UsersView({ go }: { go: (v: View) => void }) {
             icon={<Avatar userId={u.userId} size={30} admin={u.role === "admin"} />}
             title={
               <>
-                @{u.handle}{u.alias ? ` [${u.alias}]` : ""} {u.role === "admin" && <TitleBadge userId={u.userId} role="admin" />} {u.suspended && <span className="ios-destructive">⏸</span>} {u.contactsBlocked && <span className="ch-admin">{a.manage.contactsBlockedTag}</span>} {u.role !== "admin" && u.canCall && <span className="ch-admin">{a.manage.canCallTag}</span>} {u.role !== "admin" && u.canConference && <span className="ch-admin">{a.manage.canConferenceTag}</span>}
+                @{u.handle}{u.alias ? ` [${u.alias}]` : ""} {u.role === "admin" && <TitleBadge userId={u.userId} role="admin" />} {u.suspended && <span className="ios-destructive">⏸</span>} {u.contactsBlocked && <span className="ch-tag">{a.manage.contactsBlockedTag}</span>} {u.role !== "admin" && u.canCall && <span className="ch-tag">{a.manage.canCallTag}</span>} {u.role !== "admin" && u.canConference && <span className="ch-tag">{a.manage.canConferenceTag}</span>}
               </>
             }
             subtitle={`${a.manage.lastLogin}: ${when(u.lastLoginAt)} · ${a.manage.loginsCount(u.loginCount)}${u.messageCount === undefined ? "" : ` · ${a.manage.messageSummary(u.messageCount, u.messageLimit ?? null)}`}${u.fileBytes ? ` · ${a.manage.fileSummary(formatBytes(u.fileBytes))}` : ""}`}
