@@ -1,43 +1,13 @@
-import type { AppMessages } from "../i18nApp";
 import { useState } from "react";
 import { OFFICIAL_ID } from "../avatar";
 import { ApiError, requestViaCard, type Progress } from "../client";
 import { formatClock, formatDay } from "../format";
 import { errorOf } from "../i18nApp";
-import { cardStatus, parseCard, parseDeclined, parseGroupDeleted, parseGroupOwnerTaken, parseGroupMemberRemoved, parseGroupOwnerTransferred, parseRemoved } from "../official";
+import { cardStatus, officialText, parseCard } from "../official";
 import { nameText, useChat, type Msg } from "../store";
+export { officialText };
 import { useLang } from "../useChat";
 import { Avatar, Steps } from "./ui";
-
-/** The sentence of a system message that is only a sentence; null for the others (a card, or a kind this version does not know). */
-export function officialText(a: AppMessages, kind: string | undefined, data: Msg["data"]): string | null {
-  const by = (p: { handle?: string; aliased?: boolean } | null | undefined) => (p?.handle ? nameText(p.handle, p.aliased) : null);
-  if (kind === "contact_removed") {
-    const r = parseRemoved(data);
-    return r ? a.officialRemoved(nameText(r.handle, r.aliased), r.reason) : a.officialUnknown;
-  }
-  if (kind === "contact_declined") {
-    const d = parseDeclined(data);
-    return d ? a.officialDeclined(nameText(d.handle, d.aliased)) : a.officialUnknown;
-  }
-  if (kind === "group_deleted") {
-    const g = parseGroupDeleted(data);
-    return g ? a.officialGroupDeleted(g.name, g.reason, by(g.by)) : a.officialUnknown;
-  }
-  if (kind === "group_member_removed") {
-    const g = parseGroupMemberRemoved(data);
-    return g ? a.officialMemberRemoved(g.name, by(g.by)) : a.officialUnknown;
-  }
-  if (kind === "group_owner_transferred") {
-    const g = parseGroupOwnerTransferred(data);
-    return g ? a.officialOwnerTransferred(g.name, by(g.by)) : a.officialUnknown;
-  }
-  if (kind === "group_owner_taken") {
-    const g = parseGroupOwnerTaken(data);
-    return g ? a.officialOwnerTaken(g.name, by(g.by)) : a.officialUnknown;
-  }
-  return null;
-}
 
 /** One message of the read-only official conversation: a full-width system card, never a bubble (nothing a person writes can imitate it). */
 export function OfficialMessage({ m, selecting }: { m: Msg; selecting: boolean }) {

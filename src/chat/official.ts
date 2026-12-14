@@ -1,3 +1,5 @@
+import type { AppMessages } from "./i18nApp";
+import { nameText, type Msg } from "./store";
 /** Official messages (protocol 2): plain system messages in the person's own read-only conversation. Their `data` comes off the wire, so it is checked before use. */
 
 export const OFFICIAL_SENDER = "official";
@@ -111,4 +113,34 @@ export function parseCard(data: unknown): Card | null {
 export function cardStatus(card: Card, now: number, skew: number): CardStatus {
   if (card.state !== "active") return card.state;
   return now + skew > card.expiresAt ? "expired" : "active";
+}
+
+/** The sentence of a system message that is only a sentence; null for the others (a card, or a kind this version does not know). */
+export function officialText(a: AppMessages, kind: string | undefined, data: Msg["data"]): string | null {
+  const by = (p: { handle?: string; aliased?: boolean } | null | undefined) => (p?.handle ? nameText(p.handle, p.aliased) : null);
+  if (kind === "contact_removed") {
+    const r = parseRemoved(data);
+    return r ? a.officialRemoved(nameText(r.handle, r.aliased), r.reason) : a.officialUnknown;
+  }
+  if (kind === "contact_declined") {
+    const d = parseDeclined(data);
+    return d ? a.officialDeclined(nameText(d.handle, d.aliased)) : a.officialUnknown;
+  }
+  if (kind === "group_deleted") {
+    const g = parseGroupDeleted(data);
+    return g ? a.officialGroupDeleted(g.name, g.reason, by(g.by)) : a.officialUnknown;
+  }
+  if (kind === "group_member_removed") {
+    const g = parseGroupMemberRemoved(data);
+    return g ? a.officialMemberRemoved(g.name, by(g.by)) : a.officialUnknown;
+  }
+  if (kind === "group_owner_transferred") {
+    const g = parseGroupOwnerTransferred(data);
+    return g ? a.officialOwnerTransferred(g.name, by(g.by)) : a.officialUnknown;
+  }
+  if (kind === "group_owner_taken") {
+    const g = parseGroupOwnerTaken(data);
+    return g ? a.officialOwnerTaken(g.name, by(g.by)) : a.officialUnknown;
+  }
+  return null;
 }
