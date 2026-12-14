@@ -423,13 +423,13 @@ export async function refreshMe(): Promise<void> {
  */
 /** `eventual`: the sign-in sync, where nothing has just been written, may be read with eventual consistency (half the cost on the server). */
 export async function refreshAdmins(eventual = false): Promise<void> {
-  const r = await api().get<{ admins?: { userId?: unknown; handle?: unknown; title?: unknown }[] }>("/admins" + (eventual ? "?eventual=1" : ""));
+  const r = await api().get<{ admins?: { userId?: unknown; handle?: unknown; title?: unknown; starter?: unknown }[] }>("/admins" + (eventual ? "?eventual=1" : ""));
   const admins: Record<string, string> = Object.create(null);
-  const adminList: { userId: string; handle: string }[] = [];
+  const adminList: { userId: string; handle: string; starter?: boolean }[] = [];
   for (const x of Array.isArray(r.admins) ? r.admins : []) {
     if (typeof x?.userId !== "string") continue;
     admins[x.userId] = typeof x.title === "string" ? x.title : "";
-    if (typeof x.handle === "string") adminList.push({ userId: x.userId, handle: x.handle });
+    if (typeof x.handle === "string") adminList.push({ userId: x.userId, handle: x.handle, ...(x.starter === true ? { starter: true } : {}) });
   }
   patch({ admins, adminList });
 }

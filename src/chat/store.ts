@@ -208,6 +208,15 @@ export interface Favorite {
 
 export type Phase = "out" | "busy" | "ready";
 
+/**
+ * Whom a person who may only add administrators is offered: the starter administrator, the one everybody begins with. Which other
+ * accounts administer the server is not for them to see. A server that marks no starter offers what it lists.
+ */
+export function adminsToOffer<T extends { starter?: boolean }>(list: T[]): T[] {
+  const starter = list.filter((x) => x.starter);
+  return starter.length ? starter : list;
+}
+
 export interface ChatState {
   phase: Phase;
   me: Me | null;
@@ -258,7 +267,7 @@ export interface ChatState {
   /** Every administrator's title by user id (`GET /admins`); only the badge reads it. */
   admins: Record<string, string>;
   /** The same list with handles, oldest first: who a person whose contacts are blocked may still ask. */
-  adminList: { userId: string; handle: string }[];
+  adminList: { userId: string; handle: string; starter?: boolean }[];
   /** The server refused a recording because the administrator switched voice off; the microphone button hides until the next sign-in. */
   filesOff: boolean;
   /** Messages sent this (UTC) month against the limit; limit is null for the administrator. */

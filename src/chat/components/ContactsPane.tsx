@@ -3,7 +3,7 @@ import { UserPlus, Users } from "lucide-react";
 import { acceptRequest, createGroup, declineRequest, requestContact, type Progress } from "../client";
 import { errorOf } from "../i18nApp";
 import { PATH, go } from "../route";
-import { contactLabel, nameText, useCan, useChat } from "../store";
+import { contactLabel, nameText, useCan, useChat, adminsToOffer } from "../store";
 import { useLang } from "../useChat";
 import { checkHandle } from "../validation";
 import { HandleField } from "./HandleField";
@@ -70,7 +70,7 @@ function AddAdminDialog({ onClose }: { onClose: () => void }) {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const taken = new Set([me?.userId, ...contacts.map((c) => c.userId), ...requests.map((r) => r.user.userId)]);
-  const candidates = adminList.filter((x) => !taken.has(x.userId));
+  const candidates = adminsToOffer(adminList).filter((x) => !taken.has(x.userId));
   const send = async (handle: string) => {
     if (progress) return;
     setMessage(null);
@@ -224,7 +224,7 @@ export function ContactsPane() {
         {!account.canAddContacts && (
           <p className="ch-hint ch-pad" role="status">
             {account.globalContactsBlocked ? a.contactsOffGlobal : a.contactsOffSelf}
-            {adminList.some((x) => x.userId !== me?.userId) && ` ${a.contactsAdminsStill}`}
+            {adminsToOffer(adminList).some((x) => x.userId !== me?.userId) && ` ${a.contactsAdminsStill}`}
           </p>
         )}
         {requests.length > 0 && (
