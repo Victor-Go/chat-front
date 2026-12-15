@@ -155,7 +155,7 @@ function PasswordPage() {
         ))}
       </Group>
       <Group header={m.passwordRules} footer={checkPassword(next).includes("chars") ? m.badChars(badPasswordChars(next).join(" ")) : undefined}>
-        {(["length", "upper", "lower", "digit", "chars"] as const).map((r) => (
+        {(["length", "upper", "lower", "digit"] as const).map((r) => (
           <Row key={r} title={m.rule[r]} value={next && !checkPassword(next).includes(r) ? <span className="ios-ok">✓</span> : "○"} />
         ))}
       </Group>
