@@ -6,7 +6,7 @@ import { errorOf } from "../i18nApp";
 import { ApiError } from "../net/api";
 import { IDLE_CHOICES, patch, useChat } from "../store";
 import { useHealth, useLang } from "../useChat";
-import { checkHandle, checkPassword, normalizePassword, sanitizeInvite, strengthOf, type PasswordProblem } from "../validation";
+import { badPasswordChars, checkHandle, checkPassword, normalizePassword, sanitizeInvite, strengthOf, type PasswordProblem } from "../validation";
 import { HandleField } from "./HandleField";
 import { NO_AUTOFILL } from "./noAutofill";
 import { Secret } from "./Secret";
@@ -16,7 +16,7 @@ import { onEnter } from "../keys";
 
 type Mode = "in" | "up";
 
-const RULES: PasswordProblem[] = ["length", "upper", "lower", "digit"];
+const RULES: PasswordProblem[] = ["length", "upper", "lower", "digit", "chars"];
 
 export function AccountPage() {
   const { m, a, toggle } = useLang();
@@ -167,6 +167,7 @@ export function AccountPage() {
                   );
                 })}
               </ul>
+              {failing.has("chars") && <p className="ch-bad" role="alert" style={{ margin: 0, fontSize: "0.85rem", color: "var(--ch-bad)" }}>{m.badChars(badPasswordChars(password).join(" "))}</p>}
               {password !== "" && (
                 <div className={`ch-strength ch-s-${strength}`}>
                   <div className="ch-meter" aria-hidden="true">
