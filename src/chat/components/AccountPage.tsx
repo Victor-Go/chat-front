@@ -16,7 +16,7 @@ import { onEnter } from "../keys";
 
 type Mode = "in" | "up";
 
-const RULES: PasswordProblem[] = ["length", "upper", "lower", "digit", "chars"];
+const RULES: PasswordProblem[] = ["length", "upper", "lower", "digit"];
 
 export function AccountPage() {
   const { m, a, toggle } = useLang();
