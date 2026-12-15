@@ -1,5 +1,6 @@
 import type { Epochs } from "../lib/crypto/epochs";
 import { randomBytes } from "../lib/crypto/secrets";
+import { clientInfo } from "./clientInfo";
 import { fromB64, toB64 } from "./crypto/b64";
 import { openFavoriteBytes, openFavoriteText, sealFavoriteBytes, sealFavoriteText } from "./crypto/favorite";
 import { generateIdentity, publicKeyOf, toEpochs } from "./crypto/keys";
@@ -198,7 +199,7 @@ export async function register(handle: string, password: string, inviteCode: str
     const mk = newMasterKey();
     const wrappedMK = await wrapMasterKey(mk, kek);
     at(5)({ step: "create" });
-    const session = await api().post<SessionPayload>("/auth/register/finish", { regId: start.regId, registrationRecord: done.registrationRecord, publicKey: identity.publicKey, wrappedMK });
+    const session = await api().post<SessionPayload>("/auth/register/finish", { regId: start.regId, registrationRecord: done.registrationRecord, publicKey: identity.publicKey, wrappedMK, client: clientInfo() });
     await establish(session, mk, identity.seed, at(6));
     patch({ welcome: true });
   } finally {
@@ -221,7 +222,7 @@ export async function login(handle: string, password: string, onProgress: OnProg
     if (!done) throw wrongPassword();
     kek = done.kek;
     onProgress({ step: "server" });
-    const session = await api().post<SessionPayload>("/auth/login/finish", { loginId: start.loginId, finishLoginRequest: done.finishLoginRequest });
+    const session = await api().post<SessionPayload>("/auth/login/finish", { loginId: start.loginId, finishLoginRequest: done.finishLoginRequest, client: clientInfo() });
     const mk = await unwrapMasterKey(session.wrappedMK, kek);
     await establish(session, mk, null, onProgress);
   } finally {

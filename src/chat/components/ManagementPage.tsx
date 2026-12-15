@@ -6,6 +6,7 @@ import { formatBytes, formatClock, formatDay } from "../format";
 import { errorOf } from "../i18nApp";
 import { onEnter } from "../keys";
 import { PATH, go as navigate, useLocation } from "../route";
+import { signInClient, signInDevice, signInKey, signInMore, type SignIn } from "../signIns";
 import { GROUP_MAX, useCan, useChat } from "../store";
 import { useLang } from "../useChat";
 import { Alert, ErrorBanner, FormRow, Group, Icon, Page, Row, SwitchRow } from "./ios";
@@ -29,7 +30,7 @@ interface AdminUser {
   createdAt: number;
   lastLoginAt: number;
   lastActiveAt: number;
-  ips: { ip: string; at: number }[];
+  ips: SignIn[];
   loginCount: number;
   /** The code name (protocol 13b); "" when there is none. */
   alias?: string;
@@ -386,6 +387,27 @@ function UsersView({ go }: { go: (v: View) => void }) {
   );
 }
 
+/** Opening a record shows the rest of it and the user agent as it was sent. */
+function SignInRow({ record }: { record: SignIn }) {
+  const when = useWhen();
+  const [open, setOpen] = useState(false);
+  return (
+    <Row
+      title={<span className="ios-mono">{record.ip}</span>}
+      subtitle={
+        <>
+          <span className="ch-signin">{signInDevice(record)}</span>
+          <span className="ch-signin">{signInClient(record)}</span>
+          {open && <span className="ch-signin">{signInMore(record)}</span>}
+          {open && <span className="ch-signin ios-mono">{record.ua || "–"}</span>}
+        </>
+      }
+      value={when(record.at)}
+      onClick={() => setOpen((v) => !v)}
+    />
+  );
+}
+
 function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
   const { a } = useLang();
   const when = useWhen();
@@ -429,7 +451,7 @@ function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
       <Group header={a.manage.ips}>
         {user.ips.length === 0 && <Row title="–" />}
         {user.ips.map((x) => (
-          <Row key={x.ip} title={<span className="ios-mono">{x.ip}</span>} value={when(x.at)} />
+          <SignInRow key={signInKey(x)} record={x} />
         ))}
       </Group>
       {canCard && user.role !== "admin" && (

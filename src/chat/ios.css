@@ -637,3 +637,9 @@
   resize: vertical;
   word-break: break-all;
 }
+
+/* A line of a sign-in record: it wraps, however long. */
+.ch-signin {
+  display: block;
+  overflow-wrap: anywhere;
+}
