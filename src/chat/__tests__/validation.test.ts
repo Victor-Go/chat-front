@@ -5,6 +5,9 @@ import {
   NICK_MAX,
   checkHandle,
   checkPassword,
+  badPasswordChars,
+  isPasswordChar,
+  PASSWORD_SYMBOLS,
   normalizePassword,
   sanitizeHandleInput,
   sanitizeInvite,
@@ -65,8 +68,23 @@ describe("checkPassword", () => {
   });
 
   it("counts characters, not UTF-16 units", () => {
-    expect(checkPassword("Ab1" + "😀".repeat(8))).toContain("length");
-    expect(checkPassword("Ab1" + "😀".repeat(9))).toEqual([]);
+    expect(checkPassword("Ab1" + "€".repeat(8))).toContain("length");
+    expect(checkPassword("Ab1" + "€".repeat(9))).toEqual([]);
+  });
+
+  it("accepts only what the app's keyboard can type", () => {
+    for (const c of PASSWORD_SYMBOLS) expect(isPasswordChar(c)).toBe(true);
+    expect(PASSWORD_SYMBOLS).toHaveLength(35);
+    expect(checkPassword("Abcdefghij1 -/:;()$&@\".,?!'[]{}#%^*+=_\\|~<>€£¥•")).toEqual([]);
+    expect(checkPassword("Abcdefghij1k你")).toEqual(["chars"]);
+    expect(checkPassword("Abcdefghij1k😀")).toEqual(["chars"]);
+    expect(checkPassword("Abcdefghij1k`")).toEqual(["chars"]);
+    expect(checkPassword("Abcdefghij1k\t")).toContain("chars");
+  });
+
+  it("names each rejected character once", () => {
+    expect(badPasswordChars("Abc你好你1😀")).toEqual(["你", "好", "😀"]);
+    expect(badPasswordChars("Abc123 !")).toEqual([]);
   });
 
   it("rejects control characters and absurd lengths", () => {

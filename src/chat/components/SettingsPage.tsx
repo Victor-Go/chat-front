@@ -8,7 +8,7 @@ import { checkHealth, type HealthState } from "../net/health";
 import { PATH, SETTINGS_DETAILS, go, useLocation } from "../route";
 import { IDLE_CHOICES, patch, useChat } from "../store";
 import { useLang } from "../useChat";
-import { checkHandle, checkPassword } from "../validation";
+import { badPasswordChars, checkHandle, checkPassword } from "../validation";
 import { HandleField } from "./HandleField";
 import { CheckRow, ErrorBanner, FormRow, Group, Icon, Page, Row, SwitchRow } from "./ios";
 import { NO_AUTOFILL } from "./noAutofill";
@@ -154,8 +154,8 @@ function PasswordPage() {
           </FormRow>
         ))}
       </Group>
-      <Group header={m.passwordRules}>
-        {(["length", "upper", "lower", "digit"] as const).map((r) => (
+      <Group header={m.passwordRules} footer={checkPassword(next).includes("chars") ? m.badChars(badPasswordChars(next).join(" ")) : undefined}>
+        {(["length", "upper", "lower", "digit", "chars"] as const).map((r) => (
           <Row key={r} title={m.rule[r]} value={next && !checkPassword(next).includes(r) ? <span className="ios-ok">✓</span> : "○"} />
         ))}
       </Group>
