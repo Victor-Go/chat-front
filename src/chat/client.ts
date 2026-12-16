@@ -314,13 +314,12 @@ export const onPasswordSignIn = (hooks: typeof s.password): void => {
 export const enrollTicket = (): string | null => s.enrollTicket;
 /** A call of the sign-in with a code: no session is needed, and a 401 is about the code, not about a session. */
 export const unlockRequest = <T>(path: string, body: unknown): Promise<T> => api().request<T>("POST", path, body, { keepSession: true });
-/** What lets a registration for a code be made, besides the sign-in's ticket: the password, or a proof of it from `proveForDevice`. */
-export type EnrollBy = { password: string } | { proof: string };
-/** Has the server check the account password for setting the codes. The proof is good once, for two minutes. */
-export const proveForDevice = (password: string, onProgress?: OnProgress): Promise<string> => stepUp(password, "device", onProgress);
+/** What lets a registration for a code be made, besides the sign-in's ticket: the account password. */
+export type EnrollBy = { password: string };
 export async function enrollDevice(make: () => Promise<{ signKey: string; verifier: string; duressVerifier: string; days: number }>, by?: EnrollBy, onProgress?: OnProgress): Promise<{ deviceId: string; share: string; expiresAt: number }> {
-  let allow: { proof: string } | { enrollTicket: string };
-  if (by) allow = "proof" in by ? { proof: by.proof } : { proof: await stepUp(by.password, "device", onProgress) };
+  // With the password, the message that proves it goes in the same request as the new values: the server checks and replaces in one step.
+  let allow: Verification | { enrollTicket: string };
+  if (by) allow = await beginVerify(by.password, "device", onProgress);
   else if (s.enrollTicket) allow = { enrollTicket: s.enrollTicket };
   else throw new ApiError(400, "pow_invalid");
   // Only now, with the password proved or a ticket at hand: making the body may replace the keys of the registration there is.
@@ -2053,7 +2052,13 @@ export async function changeHandle(handle: string, onProgress: OnProgress): Prom
  * and the answer is a one-time proof the action takes in place of the password. A wrong password stops here, before `verify/finish`,
  * and never ends the session.
  */
-async function stepUp(password: string, purpose: "password" | "delete" | "unlock" | "wipeall" | "device", onProgress?: OnProgress): Promise<string> {
+interface Verification {
+  verifyId: string;
+  finishLoginRequest: string;
+}
+
+/** The password, up to the message that proves it, which is not sent yet. A wrong password stops here. */
+async function beginVerify(password: string, purpose: "password" | "delete" | "unlock" | "wipeall" | "device", onProgress?: OnProgress): Promise<Verification> {
   const flow = new PasswordFlow(password);
   try {
     const startLoginRequest = await flow.startLogin();
@@ -2065,14 +2070,18 @@ async function stepUp(password: string, purpose: "password" | "delete" | "unlock
     if (!done) throw wrongPassword();
     done.kek.fill(0);
     onProgress?.({ step: "server" });
-    const r = await api().request<{ proof: string }>("POST", "/auth/verify/finish", { verifyId: start.verifyId, finishLoginRequest: done.finishLoginRequest }, { keepSession: true });
-    return r.proof;
+    return { verifyId: start.verifyId, finishLoginRequest: done.finishLoginRequest };
   } finally {
     flow.wipe();
   }
 }
 
-/** The server checks the current password (a step-up proof), then this registers the new one and re-wraps the master key for it. */
+async function stepUp(password: string, purpose: "password" | "delete" | "unlock" | "wipeall", onProgress?: OnProgress): Promise<string> {
+  const v = await beginVerify(password, purpose, onProgress);
+  const r = await api().request<{ proof: string }>("POST", "/auth/verify/finish", v, { keepSession: true });
+  return r.proof;
+}
+
 export async function changePassword(current: string, next: string, onProgress?: OnProgress): Promise<void> {
   const proof = await stepUp(current, "password", onProgress);
   const flow = new PasswordFlow(next);

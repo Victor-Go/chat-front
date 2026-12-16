@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { clientInfo } from "../clientInfo";
 import { codeProblem, pairProblem } from "../codes";
 import { DAYS, enroll, prepare, signOut, unlock, giveUp, type Days } from "../codeLock";
-import { proveForDevice, type Progress } from "../client";
+import type { Progress } from "../client";
 import { onEnter } from "../keys";
 import { errorOf } from "../i18nApp";
 import { ApiError } from "../net/api";
@@ -183,9 +183,9 @@ export function CodeSetup({ onDone }: { onDone: () => void }) {
 }
 
 /**
- * Setting the codes again, from the settings. The server checks the account password first, always (the sign-in's ticket does not do here);
- * the fields come after that and are saved with the proof it gave. No term is chosen: this does not renew the sign-in. Nothing on the page
- * depends on whether there is a duress code now.
+ * Setting the codes again, from the settings: one page, the account password above the two codes, and one save. The password is checked by
+ * the request that stores the codes. The unlock code is not asked for and no term is chosen. Nothing on the page depends on whether there is
+ * a duress code now.
  */
 export function CodeReset({ onDone }: { onDone: () => void }) {
   const { m, a } = useLang();
@@ -193,78 +193,46 @@ export function CodeReset({ onDone }: { onDone: () => void }) {
   const f = t.form;
   const [values, setValues] = useState(NO_CODES);
   const [password, setPassword] = useState("");
-  const [proof, setProof] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
 
-  const check = async () => {
-    if (busy || !password) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setProof(await proveForDevice(password, setProgress));
-      setPassword("");
-    } catch (e) {
-      setError(e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e));
-    }
-    setBusy(false);
-    setProgress(null);
-  };
-
   const save = async () => {
-    if (busy || proof === null) return;
+    if (busy || !password) return;
     const wrong = problemOf(values, t);
     if (wrong) return setError(wrong);
     setBusy(true);
     setError(null);
     try {
       // The term in the request is not used: the server keeps the one the sign-in has.
-      await enroll(values.code, values.duress || null, DAYS[0], { proof });
+      await enroll(values.code, values.duress || null, DAYS[0], { password }, setProgress);
       onDone();
     } catch (e) {
-      // Two minutes have passed, or a try that got no answer has spent the proof. What was typed stays.
-      if (e instanceof ApiError && e.code === "pow_invalid") {
-        setProof(null);
-        setError(t.proofExpired);
-      } else setError(errorOf(a, e));
+      setError(e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e));
       setBusy(false);
+      setProgress(null);
     }
   };
 
   return (
     <section className="ch-card ch-keypad-card ch-code-form" aria-label={t.change}>
-      {error && (
-        <div className="ch-notice" role="alert">
-          {error}
-        </div>
-      )}
-      {proof === null ? (
-        <div className="ch-form">
-          <Secret label={t.password} value={password} onChange={setPassword} showLabel={m.show} hideLabel={m.hide} countLabel={m.chars} onEnter={() => void check()} />
-          <Steps progress={progress} m={m} />
-          <button type="button" className="ch-primary" disabled={busy || !password} onClick={() => void check()}>
-            {busy ? a.working : f.next}
-          </button>
-        </div>
-      ) : (
-        <div className="ch-form">
-          <CodeFields values={values} set={setValues} disabled={busy} enter={() => void save()} note={<p className="ch-code-hint">{f.duressClears}</p>} />
-          <button type="button" className="ch-primary" disabled={busy} onClick={() => void save()}>
-            {busy ? a.working : f.save}
-          </button>
-        </div>
-      )}
-      {!busy && (
-        <button type="button" className="ch-link ch-keypad-link" onClick={onDone}>
-          {t.back}
+      <div className="ch-form">
+        <Secret label={a.accountPassword} value={password} onChange={setPassword} showLabel={m.show} hideLabel={m.hide} countLabel={m.chars} onEnter={() => void save()} />
+        <CodeFields values={values} set={setValues} disabled={busy} enter={() => void save()} note={<p className="ch-code-hint">{f.duressClears}</p>} />
+        {error && (
+          <div className="ch-notice" role="alert">
+            {error}
+          </div>
+        )}
+        <Steps progress={progress} m={m} />
+        <button type="button" className="ch-primary" disabled={busy || !password} onClick={() => void save()}>
+          {busy ? a.working : f.save}
         </button>
-      )}
+      </div>
     </section>
   );
 }
 
-/** The locked page: the code opens it again, or the person signs in with the password. */
 export function CodeUnlock() {
   const { a } = useLang();
   const [asking, setAsking] = useState(false);

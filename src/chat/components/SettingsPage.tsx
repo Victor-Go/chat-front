@@ -6,8 +6,8 @@ import { errorOf } from "../i18nApp";
 import { onEnter } from "../keys";
 import { checkHealth, type HealthState } from "../net/health";
 import { PATH, SETTINGS_DETAILS, go, useLocation } from "../route";
-import { IDLE_CHOICES, patch, useChat } from "../store";
-import { remove as removeCode, useCodeLock } from "../codeLock";
+import { patch, useChat } from "../store";
+import { useCodeLock } from "../codeLock";
 import { CodeReset } from "./CodeLock";
 import { useLang } from "../useChat";
 import { WEB_VERSION } from "../version";
@@ -59,34 +59,10 @@ function PasswordMenu() {
 function CodePage() {
   const { a } = useLang();
   const expiresAt = useCodeLock((s) => s.expiresAt);
-  const [setting, setSetting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
-  if (setting) return <CodeReset onDone={() => setSetting(false)} />;
-  // Without the code this becomes a one-time sign-in, so its idle time is chosen first; choosing one is what switches the code off.
-  const off = (minutes: number) => {
-    setError(null);
-    patch({ idleMinutes: minutes });
-    return removeCode().catch((e) => setError(errorOf(a, e)));
-  };
-  if (leaving)
-    return (
-      <>
-        {error && <ErrorBanner>{error}</ErrorBanner>}
-        <Group header={a.code.form.idle} footer={a.code.form.idleHint}>
-          {IDLE_CHOICES.map((n) => (
-            <Row key={n} title={a.code.form.minutes(n)} onClick={() => off(n)} />
-          ))}
-        </Group>
-      </>
-    );
   return (
     <>
-      {error && <ErrorBanner>{error}</ErrorBanner>}
-      <Group footer={a.code.until(new Date(expiresAt).toLocaleString())}>
-        <Row title={a.code.change} onClick={() => setSetting(true)} />
-        <Row title={a.code.off} destructive onClick={() => setLeaving(true)} />
-      </Group>
+      <CodeReset onDone={() => go(PATH.settingsDetail("password"))} />
+      <p className="ios-footer">{a.code.until(new Date(expiresAt).toLocaleString())}</p>
     </>
   );
 }

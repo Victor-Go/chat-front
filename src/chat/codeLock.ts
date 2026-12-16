@@ -10,7 +10,7 @@ import { randomBytes } from "../lib/crypto/secrets";
 import { utf8 } from "../lib/crypto/aead";
 import { create } from "zustand";
 import { lockAdmin } from "./adminLock";
-import { enrollDevice, logout, masterKey, onPasswordSignIn, onSignedOutByServer, onSignInGone, removeDevice, resume, unlockRequest, type EnrollBy, type OnProgress, type SessionPayload } from "./client";
+import { enrollDevice, lock, logout, masterKey, onPasswordSignIn, onSignedOutByServer, onSignInGone, removeDevice, resume, unlockRequest, type EnrollBy, type OnProgress, type SessionPayload } from "./client";
 import { readStored, writeStored, type Stored } from "./codeStore";
 import { fromB64, toB64 } from "./crypto/b64";
 import { ApiError } from "./net/api";
@@ -54,8 +54,11 @@ async function put(next: Registration | null): Promise<void> {
 /** Reads what is stored: at the start, and whenever another tab has changed it. */
 export async function load(): Promise<void> {
   const found = await readStored();
+  const kept = reg !== null && !oneTime;
   if (found !== undefined) adopt(found);
   useCodeLock.setState({ loaded: true });
+  // Ended from another tab. A kept sign-in does not carry on as a one-time one.
+  if (kept && !reg && useChat.getState().phase === "ready") lock();
 }
 /** When another tab of this browser last began to take the account's one session with this registration. */
 let takenAt = -Infinity;
@@ -271,13 +274,6 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
       return { kind: "retry", error: e };
     }
   }
-}
-
-/** The person switches the code off (needs a live session). */
-export async function remove(): Promise<void> {
-  await removeDevice();
-  oneTime = true; // this tab stays signed in, now without a code
-  await put(null);
 }
 
 /** The person signs out. A kept sign-in takes its registration with it; a one-time one leaves it alone. */

@@ -15,6 +15,7 @@ let gone: (userId: string) => void = () => {};
 let kicked: (userId: string) => void = () => {};
 let password = { deviceToKeep: (): string | undefined => undefined, signedIn: () => {} };
 const removed = vi.fn(async () => {});
+const locked = vi.fn();
 let disk: { deviceId: string } | null = null;
 
 vi.mock("../codeStore", () => ({
@@ -25,6 +26,7 @@ vi.mock("../codeStore", () => ({
 }));
 
 vi.mock("../client", () => ({
+  lock: () => locked(),
   masterKey: () => mk.slice(),
   onSignInGone: (f: (userId: string) => void) => {
     gone = f;
@@ -66,6 +68,7 @@ beforeEach(async () => {
   calls.length = 0;
   resumed = null;
   removed.mockClear();
+  locked.mockClear();
   useChat.setState({ ...initialState, phase: "ready", me: { userId: "u1", handle: "u1", role: "user", publicKey: "" } });
   await enroll("482915", "730164", 7);
 });
@@ -177,6 +180,14 @@ describe("sign-in with a short code", () => {
     kicked("u1");
     expect(useCodeLock.getState().registered).toBe(true);
     expect(disk?.deviceId).toBe("dev1");
+  });
+
+  it("ended from another tab locks this one: a kept sign-in does not become a one-time one", async () => {
+    await load();
+    expect(locked).not.toHaveBeenCalled();
+    disk = null;
+    await load();
+    expect(locked).toHaveBeenCalledTimes(1);
   });
 
   it("does not delete a newer registration another tab has stored", async () => {
