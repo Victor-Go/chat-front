@@ -109,7 +109,7 @@ export async function enroll(code: string, duress: string | null, days: Days, pa
     const salt = randomBytes(16);
     const verifier = await valueOf(code, salt, hmac);
     const duressVerifier = duress ? await valueOf(duress, salt, hmac) : toB64(randomBytes(32));
-    const r = await enrollDevice({ signKey, verifier, duressVerifier, days }, password, onProgress);
+    const r = await enrollDevice(async () => ({ signKey, verifier, duressVerifier, days }), password, onProgress);
     const box = await boxUp(r.share, outer, mk);
     // Signed out while this was under way (idle, a sign-in elsewhere): there is nothing to keep.
     if (useChat.getState().phase !== "ready") throw new ApiError(401, "unauthorized");

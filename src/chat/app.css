@@ -1974,3 +1974,15 @@ section > .ch-primary {
 .ch-keypad-days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .ch-keypad-days button[aria-checked="true"] { outline: 2px solid currentColor; }
 .ch-card.ch-keypad-card { background: transparent; border: none; }
+.ch-code-form { display: flex; flex-direction: column; gap: 12px; }
+.ch-code-hint { margin: 0; font-size: 0.85rem; opacity: 0.65; }
+.ch-code-section { font-weight: 600; margin-top: 6px; }
+.ch-code-field { display: flex; flex-direction: column; gap: 6px; }
+.ch-code-field span { font-size: 0.9rem; opacity: 0.75; }
+.ch-code-field button { min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(118, 118, 128, 0.25); background: rgba(118, 118, 128, 0.08); color: inherit; cursor: pointer; }
+.ch-code-field button[aria-pressed="true"] { border-color: #007aff; }
+.ch-code-field i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.ch-code-pad { position: sticky; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 12px; background: var(--ch-code-pad-bg, #f2f2f7); border-top: 1px solid rgba(118, 118, 128, 0.2); }
+@media (prefers-color-scheme: dark) { .ch-code-pad { --ch-code-pad-bg: #111214; } }
+.ch-code-pad .ch-keypad-keys { grid-template-columns: repeat(3, 64px); gap: 10px 22px; }
+.ch-code-pad .ch-keypad-keys button { width: 64px; height: 64px; }

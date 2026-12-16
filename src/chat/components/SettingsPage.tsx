@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AtSign, Bell, Globe, LockKeyhole, KeyRound, Trash2, Volume2, Wifi } from "lucide-react";
+import { AtSign, Bell, Globe, LockKeyhole, KeyRound, ShieldAlert, Trash2, Volume2, Wifi } from "lucide-react";
 import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
 import { getConfig } from "../config";
 import { errorOf } from "../i18nApp";
@@ -13,7 +13,7 @@ import { useLang } from "../useChat";
 import { WEB_VERSION } from "../version";
 import { badPasswordChars, checkHandle, checkPassword } from "../validation";
 import { HandleField } from "./HandleField";
-import { CheckRow, ErrorBanner, FormRow, Group, Icon, Page, Row, SwitchRow } from "./ios";
+import { CheckRow, ErrorBanner, FormRow, Group, Icon, Page, Row } from "./ios";
 import { NO_AUTOFILL } from "./noAutofill";
 import { Secret } from "./Secret";
 import { Steps } from "./ui";
@@ -30,6 +30,41 @@ function LanguagePage() {
     <Group>
       <CheckRow title="中文" checked={lang === "zh"} onClick={() => saveLanguage("zh")} />
       <CheckRow title="English" checked={lang === "en"} onClick={() => saveLanguage("en")} />
+    </Group>
+  );
+}
+
+function SoundPage() {
+  const { a } = useLang();
+  const sound = useChat((s) => s.sound);
+  return (
+    <Group footer={a.soundHint}>
+      <CheckRow title={a.soundOn} checked={sound} onClick={() => setSoundEnabled(true)} />
+      <CheckRow title={a.manage.switchOff} checked={!sound} onClick={() => setSoundEnabled(false)} />
+    </Group>
+  );
+}
+
+/** Says nothing about whether there is a duress code: somebody may be looking on. */
+function DuressPage() {
+  const { a } = useLang();
+  const [setting, setSetting] = useState(false);
+  if (setting) return <CodeSetup embedded onDone={() => setSetting(false)} />;
+  return (
+    <Group footer={a.code.duressTogether}>
+      <Row title={a.code.duressSet} onClick={() => setSetting(true)} />
+    </Group>
+  );
+}
+
+function PasswordMenu() {
+  const { a } = useLang();
+  const registered = useCodeLock((s) => s.registered);
+  return (
+    <Group>
+      <Row icon={<Icon color="#8e8e93"><KeyRound size={18} /></Icon>} title={a.accountPassword} chevron onClick={() => go(PATH.settingsDetail("account"))} />
+      <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => go(PATH.settingsDetail("code"))} />
+      <Row icon={<Icon color="#ff3b30"><ShieldAlert size={18} /></Icon>} title={a.code.duressTitle} chevron onClick={() => go(PATH.settingsDetail("duress"))} />
     </Group>
   );
 }
@@ -255,7 +290,6 @@ function DeletePage() {
 export function SettingsFlow() {
   const { lang, a } = useLang();
   const me = useChat((s) => s.me)!;
-  const registered = useCodeLock((s) => s.registered);
   const sound = useChat((s) => s.sound);
   const { path } = useLocation();
   const detail = DETAILS.find((d) => path === PATH.settingsDetail(d)) ?? null;
@@ -266,19 +300,26 @@ export function SettingsFlow() {
     const titles: Record<Detail, string> = {
       language: a.language,
       code: a.code.title,
+      duress: a.code.duressTitle,
+      account: a.accountPassword,
+      sound: a.soundLabel,
       notifications: a.notifications,
       handle: a.handleSection,
       password: a.passwordSection,
       connection: a.connection,
       delete: a.deleteAccount,
     };
+    const inPassword = detail === "code" || detail === "duress" || detail === "account";
     return (
-      <Page title={titles[detail]} onBack={() => go(PATH.settings)} backLabel={a.settingsTitle}>
+      <Page title={titles[detail]} onBack={() => go(inPassword ? PATH.settingsDetail("password") : PATH.settings)} backLabel={inPassword ? a.passwordSection : a.settingsTitle}>
         {detail === "language" && <LanguagePage />}
+        {detail === "sound" && <SoundPage />}
         {detail === "code" && <CodePage />}
+        {detail === "duress" && <DuressPage />}
         {detail === "notifications" && <NotificationsPage />}
         {detail === "handle" && <HandlePage />}
-        {detail === "password" && <PasswordPage />}
+        {detail === "password" && <PasswordMenu />}
+        {detail === "account" && <PasswordPage />}
         {detail === "connection" && <ConnectionPage />}
         {detail === "delete" && <DeletePage />}
       </Page>
@@ -289,10 +330,7 @@ export function SettingsFlow() {
     <Page title={a.settingsTitle} onBack={() => go(PATH.me)} backLabel={a.tabMe}>
       <Group>
         <Row icon={<Icon color="#007aff"><Globe size={18} /></Icon>} title={a.language} value={lang === "zh" ? "中文" : "English"} chevron onClick={() => setDetail("language")} />
-        <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => setDetail("code")} />
-      </Group>
-      <Group footer={a.soundHint}>
-        <SwitchRow icon={<Icon color="#ff2d55"><Volume2 size={18} /></Icon>} title={a.soundLabel} checked={sound} onChange={(v) => setSoundEnabled(v)} />
+        <Row icon={<Icon color="#ff2d55"><Volume2 size={18} /></Icon>} title={a.soundLabel} value={sound ? a.soundOn : a.manage.switchOff} chevron onClick={() => setDetail("sound")} />
         <Row icon={<Icon color="#ff3b30"><Bell size={18} /></Icon>} title={a.notifications} value={shortNotification(a, notificationState())} chevron onClick={() => setDetail("notifications")} />
       </Group>
       <Group>
