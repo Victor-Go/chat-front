@@ -1972,3 +1972,4 @@ section > .ch-primary {
 .ch-keypad-link { display: block; margin: 14px auto 0; }
 .ch-keypad-days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .ch-keypad-days button[aria-checked="true"] { outline: 2px solid currentColor; }
+.ch-card.ch-keypad-card { background: transparent; border: none; }

@@ -134,7 +134,7 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
 
   const title = { password: t.password, code: t.choose, again: t.again, duress: t.chooseDuress, duressAgain: t.again, term: t.term }[step];
   const body = (
-    <section className="ch-card" aria-labelledby="ch-keypad-title">
+    <section className="ch-card ch-keypad-card" aria-labelledby="ch-keypad-title">
       <h1 id="ch-keypad-title" className="ch-keypad-title">
         {title}
       </h1>
@@ -223,7 +223,7 @@ export function CodeUnlock() {
 
   return (
     <main className="ch-page">
-      <section className="ch-card" aria-labelledby="ch-keypad-title">
+      <section className="ch-card ch-keypad-card" aria-labelledby="ch-keypad-title">
         <h1 id="ch-keypad-title" className="ch-keypad-title">
           {busy ? t.checking : t.enter}
         </h1>
