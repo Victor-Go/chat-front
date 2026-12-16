@@ -49,7 +49,7 @@ vi.mock("../client", () => ({
 vi.mock("../workers/client", () => ({ solveInWorkers: async () => [1] }));
 
 const lockModule = await import("../codeLock");
-const { derSignature, enroll, forget, load, unlock, useCodeLock, choosePassword, signOut } = lockModule;
+const { derSignature, enroll, forget, load, unlock, useCodeLock, choosePassword, giveUp, signOut } = lockModule;
 const share = "c2hhcmVzaGFyZXNoYXJlc2hhcmVzaGFyZXNoYXJlc2g";
 const sent = () => calls.filter((c) => c.path === "/auth/device/unlock").map((c) => c.body);
 const gone410 = (reason?: string) => () => {
@@ -148,6 +148,13 @@ describe("sign-in with a short code", () => {
     expect(useCodeLock.getState().registered).toBe(false);
     choosePassword(false);
     expect(useCodeLock.getState().registered).toBe(true);
+  });
+
+  it("is deleted when the person gives the code up for the password, and the sign-in does not ask for it to be kept", async () => {
+    await giveUp();
+    expect(disk).toBeNull();
+    expect(useCodeLock.getState()).toMatchObject({ stored: false, registered: false });
+    expect(password.deviceToKeep()).toBeUndefined();
   });
 
   it("does not delete a newer registration another tab has stored", async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { clientInfo } from "../clientInfo";
 import { codeProblem, pairProblem } from "../codes";
-import { DAYS, enroll, prepare, signOut, unlock, choosePassword, type Days } from "../codeLock";
+import { DAYS, enroll, prepare, signOut, unlock, giveUp, type Days } from "../codeLock";
 import { proveForDevice, type Progress } from "../client";
 import { onEnter } from "../keys";
 import { errorOf } from "../i18nApp";
@@ -10,7 +10,7 @@ import { IDLE_CHOICES, patch } from "../store";
 import { useLang } from "../useChat";
 import { Secret } from "./Secret";
 import { NO_AUTOFILL } from "./noAutofill";
-import { Steps } from "./ui";
+import { ConfirmModal, Steps } from "./ui";
 
 /** One code: an ordinary password field that takes six digits, typed with the device's own keyboard. */
 function CodeField({ label, value, onChange, disabled, autoFocus, enter }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean; autoFocus?: boolean; enter?: () => void }) {
@@ -267,6 +267,7 @@ export function CodeReset({ onDone }: { onDone: () => void }) {
 /** The locked page: the code opens it again, or the person signs in with the password. */
 export function CodeUnlock() {
   const { a } = useLang();
+  const [asking, setAsking] = useState(false);
   const t = a.code;
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -319,9 +320,14 @@ export function CodeUnlock() {
             {t.retry}
           </button>
         )}
-        <button type="button" className="ch-link ch-keypad-link" disabled={busy} onClick={() => choosePassword(true)}>
+        <button type="button" className="ch-link ch-keypad-link" disabled={busy} onClick={() => setAsking(true)}>
           {t.usePassword}
         </button>
+        {asking && (
+          <ConfirmModal title={t.usePassword} confirmLabel={t.usePassword} cancelLabel={a.cancel} closeLabel={a.close} danger onConfirm={() => void giveUp()} onCancel={() => setAsking(false)}>
+            <p>{t.usePasswordConfirm}</p>
+          </ConfirmModal>
+        )}
       </section>
     </main>
   );

@@ -78,6 +78,11 @@ export function choosePassword(on: boolean): void {
   show();
 }
 
+/** The person gives the code up for the password, on the code screen: what this browser kept is deleted, as in the app. */
+export async function giveUp(): Promise<void> {
+  if (reg) await drop(reg.deviceId);
+}
+
 onSignInGone((userId) => {
   if (reg && reg.userId === userId) forget();
 });
