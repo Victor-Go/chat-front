@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { AtSign, Bell, Globe, LockKeyhole, KeyRound, Trash2, Volume2, Wifi } from "lucide-react";
-import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
+import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, logout, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
 import { getConfig } from "../config";
 import { errorOf } from "../i18nApp";
 import { onEnter } from "../keys";
 import { checkHealth, type HealthState } from "../net/health";
 import { PATH, SETTINGS_DETAILS, go, useLocation } from "../route";
-import { useChat } from "../store";
-import { remove as removeCode, useCodeLock } from "../codeLock";
-import { CodeSetup } from "./CodeLock";
+import { patch, useChat } from "../store";
+import { useCodeLock } from "../codeLock";
+import { CodeReset } from "./CodeLock";
 import { useLang } from "../useChat";
 import { WEB_VERSION } from "../version";
 import { badPasswordChars, checkHandle, checkPassword } from "../validation";
 import { HandleField } from "./HandleField";
-import { CheckRow, ErrorBanner, FormRow, Group, Icon, Page, Row, SwitchRow } from "./ios";
+import { CheckRow, ErrorBanner, FormRow, Group, Icon, Page, Row } from "./ios";
 import { NO_AUTOFILL } from "./noAutofill";
 import { Secret } from "./Secret";
 import { Steps } from "./ui";
@@ -34,23 +34,35 @@ function LanguagePage() {
   );
 }
 
+function SoundPage() {
+  const { a } = useLang();
+  const sound = useChat((s) => s.sound);
+  return (
+    <Group footer={a.soundHint}>
+      <CheckRow title={a.soundOn} checked={sound} onClick={() => setSoundEnabled(true)} />
+      <CheckRow title={a.manage.switchOff} checked={!sound} onClick={() => setSoundEnabled(false)} />
+    </Group>
+  );
+}
+
+function PasswordMenu() {
+  const { a } = useLang();
+  const registered = useCodeLock((s) => s.registered);
+  return (
+    <Group>
+      <Row icon={<Icon color="#8e8e93"><KeyRound size={18} /></Icon>} title={a.accountPassword} chevron onClick={() => go(PATH.settingsDetail("account"))} />
+      {registered && <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={a.code.on} chevron onClick={() => go(PATH.settingsDetail("code"))} />}
+    </Group>
+  );
+}
+
 function CodePage() {
   const { a } = useLang();
-  const { registered, expiresAt } = useCodeLock();
-  const [setting, setSetting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (setting) return <CodeSetup embedded onDone={() => setSetting(false)} />;
-  const off = () => {
-    setError(null);
-    removeCode().catch((e) => setError(errorOf(a, e)));
-  };
+  const expiresAt = useCodeLock((s) => s.expiresAt);
   return (
     <>
-      {error && <ErrorBanner>{error}</ErrorBanner>}
-      <Group footer={registered ? a.code.until(new Date(expiresAt).toLocaleString()) : undefined}>
-        <Row title={registered ? a.code.change : a.code.set} onClick={() => setSetting(true)} />
-        {registered && <Row title={a.code.off} destructive onClick={off} />}
-      </Group>
+      <CodeReset onDone={() => go(PATH.settingsDetail("password"))} />
+      <p className="ios-footer">{a.code.until(new Date(expiresAt).toLocaleString())}</p>
     </>
   );
 }
@@ -129,7 +141,7 @@ function PasswordPage() {
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const bad = checkPassword(next).length > 0 || next !== repeat || !current;
   const submit = async () => {
     if (bad || busy) return;
@@ -137,12 +149,11 @@ function PasswordPage() {
     setMessage(null);
     try {
       await changePassword(current, next, setProgress);
-      setMessage({ ok: true, text: a.passwordChanged });
-      setCurrent("");
-      setNext("");
-      setRepeat("");
+      // The change has ended the code and deleted what this browser kept for it: back to the sign-in, as in the app.
+      await logout();
+      patch({ notice: a.passwordChanged });
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e) });
+      setMessage(e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e));
     } finally {
       setBusy(false);
       setProgress(null);
@@ -172,7 +183,7 @@ function PasswordPage() {
         ))}
       </Group>
       <Steps progress={progress} m={m} />
-      {message && (message.ok ? <p className="ios-footer ios-ok">{message.text}</p> : <ErrorBanner>{message.text}</ErrorBanner>)}
+      {message && <ErrorBanner>{message}</ErrorBanner>}
       <Group>
         <Row title={busy ? a.working : a.changePassword} center onClick={() => void submit()} disabled={bad || busy} />
       </Group>
@@ -255,30 +266,40 @@ function DeletePage() {
 export function SettingsFlow() {
   const { lang, a } = useLang();
   const me = useChat((s) => s.me)!;
-  const registered = useCodeLock((s) => s.registered);
+  // A one-time sign-in has no codes: they are chosen right after the password, together with the term.
+  const kept = useCodeLock((s) => s.registered);
   const sound = useChat((s) => s.sound);
   const { path } = useLocation();
   const detail = DETAILS.find((d) => path === PATH.settingsDetail(d)) ?? null;
   const setDetail = (d: Detail) => go(PATH.settingsDetail(d));
+  // A one-time sign-in has no such page.
+  useEffect(() => {
+    if (detail === "code" && !kept) go(PATH.settingsDetail("password"));
+  }, [detail, kept]);
   const isAdmin = me.role === "admin";
 
   if (detail) {
     const titles: Record<Detail, string> = {
       language: a.language,
       code: a.code.title,
+      account: a.accountPassword,
+      sound: a.soundLabel,
       notifications: a.notifications,
       handle: a.handleSection,
       password: a.passwordSection,
       connection: a.connection,
       delete: a.deleteAccount,
     };
+    const inPassword = detail === "code" || detail === "account";
     return (
-      <Page title={titles[detail]} onBack={() => go(PATH.settings)} backLabel={a.settingsTitle}>
+      <Page title={titles[detail]} onBack={() => go(inPassword ? PATH.settingsDetail("password") : PATH.settings)} backLabel={inPassword ? a.passwordSection : a.settingsTitle}>
         {detail === "language" && <LanguagePage />}
-        {detail === "code" && <CodePage />}
+        {detail === "sound" && <SoundPage />}
+        {detail === "code" && kept && <CodePage />}
         {detail === "notifications" && <NotificationsPage />}
         {detail === "handle" && <HandlePage />}
-        {detail === "password" && <PasswordPage />}
+        {detail === "password" && <PasswordMenu />}
+        {detail === "account" && <PasswordPage />}
         {detail === "connection" && <ConnectionPage />}
         {detail === "delete" && <DeletePage />}
       </Page>
@@ -289,10 +310,7 @@ export function SettingsFlow() {
     <Page title={a.settingsTitle} onBack={() => go(PATH.me)} backLabel={a.tabMe}>
       <Group>
         <Row icon={<Icon color="#007aff"><Globe size={18} /></Icon>} title={a.language} value={lang === "zh" ? "中文" : "English"} chevron onClick={() => setDetail("language")} />
-        <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => setDetail("code")} />
-      </Group>
-      <Group footer={a.soundHint}>
-        <SwitchRow icon={<Icon color="#ff2d55"><Volume2 size={18} /></Icon>} title={a.soundLabel} checked={sound} onChange={(v) => setSoundEnabled(v)} />
+        <Row icon={<Icon color="#ff2d55"><Volume2 size={18} /></Icon>} title={a.soundLabel} value={sound ? a.soundOn : a.manage.switchOff} chevron onClick={() => setDetail("sound")} />
         <Row icon={<Icon color="#ff3b30"><Bell size={18} /></Icon>} title={a.notifications} value={shortNotification(a, notificationState())} chevron onClick={() => setDetail("notifications")} />
       </Group>
       <Group>

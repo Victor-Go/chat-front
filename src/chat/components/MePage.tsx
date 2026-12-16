@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Settings as SettingsIcon, Star } from "lucide-react";
-import { addNote, editNote, refreshUsage, removeFavorite } from "../client";
-import { signOut } from "../codeLock";
+import { addNote, editNote, lock, refreshUsage, removeFavorite } from "../client";
+import { signOut, useCodeLock } from "../codeLock";
 import { errorOf } from "../i18nApp";
 import { NOTE_MAX } from "../validation";
 import { formatBytes, formatClock, formatDay } from "../format";
@@ -136,6 +136,7 @@ function FavoritesPage() {
 
 /** "Me": the profile, then Favourites, Settings and Sign out, as a Settings-style list. */
 export function MePage() {
+  const kept = useCodeLock((s) => s.registered);
   const { a } = useLang();
   const me = useChat((s) => s.me)!;
   const count = useChat((s) => s.favorites.length);
@@ -173,6 +174,12 @@ export function MePage() {
         <Row icon={<Icon color="#ff9f0a"><Star size={18} /></Icon>} title={a.favorites} value={count > 0 ? count : undefined} chevron onClick={() => go(PATH.favourites)} />
         <Row icon={<Icon color="#8e8e93"><SettingsIcon size={18} /></Icon>} title={a.tabSettings} chevron onClick={() => go(PATH.settings)} />
       </Group>
+      {/* Only a kept sign-in can lock: without a code there is nothing to open the page again with. */}
+      {kept && (
+        <Group>
+          <Row title={a.code.lockNow} center onClick={() => lock()} />
+        </Group>
+      )}
       <Group>
         <Row title={a.logout} center destructive onClick={() => void signOut()} />
       </Group>

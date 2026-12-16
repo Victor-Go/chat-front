@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useIdleLogout } from "../hooks";
 import { initialState, useChat } from "../store";
-import { lock } from "../client";
+import { lock, touch } from "../client";
 import { useCodeLock } from "../codeLock";
 
 vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), lock: vi.fn(), touch: vi.fn(), callInProgress: () => false }));
@@ -23,6 +23,25 @@ describe("the inactivity logout", () => {
     renderHook(() => useIdleLogout(true, notice));
     act(() => void vi.advanceTimersByTime(301_000));
     expect(lock).toHaveBeenCalledWith("idle 5");
+  });
+
+  it.each([10, 30, 60])("a one-time sign-in set to %i minutes signs out then, and keeps the server's session until it does", (minutes) => {
+    vi.mocked(touch).mockClear();
+    useChat.setState({ idleMinutes: minutes });
+    renderHook(() => useIdleLogout(true, notice));
+    act(() => void vi.advanceTimersByTime(minutes * 60_000 - 2000));
+    expect(lock).not.toHaveBeenCalled();
+    expect(vi.mocked(touch).mock.calls.length).toBeGreaterThanOrEqual(Math.floor((minutes - 1) / 4));
+    act(() => void vi.advanceTimersByTime(3000));
+    expect(lock).toHaveBeenCalledWith(`idle ${minutes}`);
+  });
+
+  it("a kept sign-in locks after five minutes whatever was chosen for a one-time one", () => {
+    useChat.setState({ idleMinutes: 60 });
+    useCodeLock.setState({ registered: true, expiresAt: Date.now() + 86_400_000 });
+    renderHook(() => useIdleLogout(true, notice));
+    act(() => void vi.advanceTimersByTime(301_000));
+    expect(lock).toHaveBeenCalledWith(null);
   });
 
   it("ignores a small or slow mouse movement but counts 10 px within a second", () => {

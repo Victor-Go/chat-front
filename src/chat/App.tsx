@@ -12,7 +12,7 @@ import { armSound } from "./sound";
 import { CallOverlay } from "./components/CallOverlay";
 import { WelcomeNotice } from "./components/WelcomeNotice";
 import { CodeSetup, CodeUnlock } from "./components/CodeLock";
-import { forget as forgetCode, useCodeLock } from "./codeLock";
+import { load as loadCode, useCodeLock } from "./codeLock";
 import { CHAT_PATHS, PATH, isChatPath, sectionOf, showPath, startPath, useLocation } from "./route";
 import { totalUnread, useChat } from "./store";
 import { useLang } from "./useChat";
@@ -34,12 +34,10 @@ export function App() {
   }, []);
   const ready = phase === "ready";
   const registered = useCodeLock((s) => s.registered);
+  const loaded = useCodeLock((s) => s.loaded);
   const offerCode = useChat((s) => s.offerCode);
-  // A registration for a short code lives no longer than the page does.
-  useEffect(() => {
-    window.addEventListener("pagehide", forgetCode);
-    return () => window.removeEventListener("pagehide", forgetCode);
-  }, []);
+  // Whether this browser has a kept sign-in decides what a signed-out page shows: the code screen or the sign-in page.
+  useEffect(() => void loadCode(), []);
 
   // Browsers allow sound only after the user has touched the page, and phones count only a finished tap. Every tap, click and
   // key press (re)unlocks the chime, so it also recovers after the browser put the audio to sleep.
@@ -101,12 +99,12 @@ export function App() {
 
   return (
     <>
-      {ready ? offerCode ? <CodeSetup onDone={() => useChat.setState({ offerCode: false })} /> : <Shell /> : registered ? <CodeUnlock /> : <AccountPage />}
+      {ready ? offerCode ? <CodeSetup onDone={() => useChat.setState({ offerCode: false })} /> : <Shell /> : !loaded ? null : registered ? <CodeUnlock /> : <AccountPage />}
       {ready && <CallOverlay />}
       {ready && !offerCode && <WelcomeNotice />}
       {ready && warning && (
         <div className="ch-toast" role="alert">
-          {a.idleWarning}
+          {registered ? a.idleWarningLock : a.idleWarning}
         </div>
       )}
       {/* Outside #root: that element is blurred while covered, and a blurred (or filtered-ancestor) cover would blur its own text and be sized by the page content. */}

@@ -1048,19 +1048,6 @@ html[data-covered] #root {
   padding: 12px 0;
 }
 
-.ch-code-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ch-code-row .ch-code {
-  flex: 1;
-  min-width: 160px;
-  margin-top: 0;
-}
-
 .ch-indent {
   margin-left: 26px;
 }
@@ -1960,17 +1947,15 @@ section > .ch-primary {
 }
 
 /* ---- sign-in with a short code ---- */
-.ch-keypad { display: flex; flex-direction: column; align-items: center; gap: 24px; margin: 20px 0 12px; }
 .ch-keypad-title { text-align: center; font-size: 1.15rem; margin: 0; }
-.ch-keypad-field { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
-.ch-keypad-dots { display: flex; gap: 14px; }
-.ch-keypad-dots span { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0.55; }
-.ch-keypad-dots span.on { background: currentColor; opacity: 1; }
-.ch-keypad-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px 22px; }
-.ch-keypad-keys button { width: 72px; height: 72px; border-radius: 50%; border: none; background: rgba(118, 118, 128, 0.14); color: inherit; font-size: 1.6rem; display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; }
-.ch-keypad-keys button:active { background: rgba(118, 118, 128, 0.3); }
-.ch-keypad-keys button:disabled { opacity: 0.4; cursor: default; }
 .ch-keypad-link { display: block; margin: 14px auto 0; }
 .ch-keypad-days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .ch-keypad-days button[aria-checked="true"] { outline: 2px solid currentColor; }
 .ch-card.ch-keypad-card { background: transparent; border: none; }
+.ch-code-form { display: flex; flex-direction: column; gap: 12px; }
+.ch-code-hint { margin: 0; font-size: 0.85rem; opacity: 0.65; }
+.ch-code-field { display: flex; flex-direction: column; gap: 6px; }
+.ch-code-field span { font-size: 0.9rem; opacity: 0.75; }
+.ch-code-field input { min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(118, 118, 128, 0.25); background: rgba(118, 118, 128, 0.08); color: inherit; font-size: 1.2rem; letter-spacing: 0.4em; outline: none; }
+.ch-code-field input:focus { border-color: #007aff; }
+.ch-code-link { display: block; margin: 0 auto; }
