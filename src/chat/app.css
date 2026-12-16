@@ -1950,12 +1950,32 @@ section > .ch-primary {
 .ch-keypad-title { text-align: center; font-size: 1.15rem; margin: 0; }
 .ch-keypad-link { display: block; margin: 14px auto 0; }
 .ch-keypad-days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.ch-keypad-days button[aria-checked="true"] { outline: 2px solid currentColor; }
+.ch-keypad-days button[aria-checked="true"] { background: var(--ch-accent); border-color: var(--ch-accent); color: #fff; }
 .ch-card.ch-keypad-card { background: transparent; border: none; }
 .ch-code-form { display: flex; flex-direction: column; gap: 12px; }
 .ch-code-hint { margin: 0; font-size: 0.85rem; opacity: 0.65; }
 .ch-code-field { display: flex; flex-direction: column; gap: 6px; }
-.ch-code-field span { font-size: 0.9rem; opacity: 0.75; }
-.ch-code-field input { min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(118, 118, 128, 0.25); background: rgba(118, 118, 128, 0.08); color: inherit; font-size: 1.2rem; letter-spacing: 0.4em; outline: none; }
-.ch-code-field input:focus { border-color: #007aff; }
+.ch-code-field > span:first-child { font-size: 0.9rem; opacity: 0.75; }
+.ch-code-box { position: relative; display: flex; align-items: center; justify-content: center; min-height: 48px; border-radius: 12px; border: 1px solid rgba(118, 118, 128, 0.25); background: rgba(118, 118, 128, 0.08); transition: background 0.15s, box-shadow 0.15s; }
+.ch-code-box:focus-within { background: #fff; border-color: transparent; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 4px 14px rgba(0, 0, 0, 0.1); }
+/* The field takes the typing and the clicks; what is seen of it is the six circles. 16px, or iOS zooms the page in. */
+.ch-code-box input { position: absolute; inset: 0; width: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: text; }
+.ch-code-box input:disabled { cursor: default; }
+.ch-code-dots { display: flex; gap: 14px; pointer-events: none; }
+.ch-code-dots i { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; }
+.ch-code-dots i.on { background: currentColor; }
+@media (prefers-color-scheme: dark) {
+  .ch-code-box:focus-within { background: rgba(255, 255, 255, 0.16); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
+}
+.ch-keypad { display: flex; flex-direction: column; align-items: center; gap: 28px; margin: 12px 0 4px; }
+.ch-keypad-field { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.ch-keypad-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 16px; }
+.ch-keypad-keys button { width: 72px; height: 72px; border-radius: 50%; border: none; background: #fff; color: inherit; font-size: 1.6rem; display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; }
+.ch-keypad-keys button:active { background: rgba(118, 118, 128, 0.2); }
+.ch-keypad-keys button:disabled { opacity: 0.4; cursor: default; }
+.ch-keypad-term { text-align: center; }
+@media (prefers-color-scheme: dark) {
+  .ch-keypad-keys button { background: rgba(118, 118, 128, 0.24); }
+  .ch-keypad-keys button:active { background: rgba(118, 118, 128, 0.42); }
+}
 .ch-code-link { display: block; margin: 0 auto; }

@@ -1,7 +1,8 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Delete } from "lucide-react";
 import { clientInfo } from "../clientInfo";
 import { codeProblem, pairProblem } from "../codes";
-import { DAYS, enroll, prepare, signOut, unlock, giveUp, type Days } from "../codeLock";
+import { DAYS, enroll, prepare, signOut, unlock, giveUp, useCodeLock, type Days } from "../codeLock";
 import type { Progress } from "../client";
 import { onEnter } from "../keys";
 import { errorOf } from "../i18nApp";
@@ -12,13 +13,111 @@ import { Secret } from "./Secret";
 import { NO_AUTOFILL } from "./noAutofill";
 import { ConfirmModal, Steps } from "./ui";
 
-/** One code: an ordinary password field that takes six digits, typed with the device's own keyboard. */
-function CodeField({ label, value, onChange, disabled, autoFocus, enter }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean; autoFocus?: boolean; enter?: () => void }) {
+/** Six circles, filled from the left as digits are typed. */
+function Dots({ count }: { count: number }) {
+  return (
+    <span className="ch-code-dots" aria-hidden="true">
+      {Array.from({ length: 6 }, (_, i) => (
+        <i key={i} className={i < count ? "on" : undefined} />
+      ))}
+    </span>
+  );
+}
+
+/** One code: a password field that takes six digits from the device's own keyboard. The field itself is invisible, the six circles show it. */
+function CodeField({ label, value, onChange, disabled, autoFocus, enter }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean; autoFocus?: boolean; enter: () => void }) {
   return (
     <label className="ch-code-field">
       <span>{label}</span>
-      <input {...NO_AUTOFILL} type="password" inputMode="numeric" value={value} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))} onKeyDown={onEnter(enter)} />
+      <span className="ch-code-box">
+        <input {...NO_AUTOFILL} type="password" inputMode="numeric" value={value} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))} onKeyDown={onEnter(enter)} />
+        <Dots count={value.length} />
+      </span>
     </label>
+  );
+}
+
+/** The keypad of the locked page, as in the app. Digits also come from a hardware keyboard. `onFull` gets the code once, and the circles empty. */
+function Keypad({ busy, paused, onFull, onTyping }: { busy: boolean; paused: boolean; onFull: (code: string) => void; onTyping: () => void }) {
+  const { a } = useLang();
+  const t = a.code;
+  const [value, setValue] = useState("");
+  const typed = useRef("");
+  const off = busy || paused;
+  // What the keyboard types into. Keys that go to the page itself are taken by browser extensions (digits are commands in some) and by
+  // input methods; in a password field neither happens. It shows nothing and opens no on-screen keyboard.
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (paused) return;
+    const take = () => {
+      const at = document.activeElement;
+      if (!at || at === document.body) field.current?.focus({ preventScroll: true });
+    };
+    const later = () => window.setTimeout(take);
+    take();
+    window.addEventListener("focus", take);
+    document.addEventListener("focusout", later);
+    document.addEventListener("pointerup", later);
+    return () => {
+      window.removeEventListener("focus", take);
+      document.removeEventListener("focusout", later);
+      document.removeEventListener("pointerup", later);
+    };
+  }, [paused]);
+  const press = useCallback(
+    (key: string) => {
+      if (off) return;
+      onTyping();
+      typed.current = key === "Backspace" ? typed.current.slice(0, -1) : (typed.current + key).slice(0, 6);
+      if (typed.current.length === 6) {
+        const code = typed.current;
+        typed.current = "";
+        onFull(code);
+      }
+      setValue(typed.current);
+    },
+    [off, onFull, onTyping],
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      // With an input method switched on the key may arrive as "Process"; which key it was is still in `code`.
+      const key = e.key === "Process" || e.key === "Unidentified" ? (/^(?:Digit|Numpad)([0-9])$/.exec(e.code)?.[1] ?? (e.code === "Backspace" ? "Backspace" : "")) : e.key;
+      if (off || (!/^[0-9]$/.test(key) && key !== "Backspace")) return;
+      e.preventDefault();
+      press(key);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [off, press]);
+  return (
+    <div className="ch-keypad">
+      <input
+        ref={field}
+        {...NO_AUTOFILL}
+        className="ch-keypad-field"
+        type="password"
+        inputMode="none"
+        aria-label={t.title}
+        value=""
+        onChange={(e) => {
+          // Digits that arrived with no key event of their own.
+          for (const d of e.target.value.replace(/[^0-9]/g, "")) press(d);
+        }}
+      />
+      <Dots count={value.length} />
+      <div className="ch-keypad-keys">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "Backspace"].map((k) =>
+          k === "" ? (
+            <span key="gap" />
+          ) : (
+            <button key={k} type="button" disabled={busy} aria-label={k === "Backspace" ? t.erase : k} onMouseDown={(e) => e.preventDefault() /* a clicked key keeps no focus, or Enter and Space would press it again */} onClick={() => press(k)}>
+              {k === "Backspace" ? <Delete size={28} aria-hidden="true" /> : k}
+            </button>
+          ),
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -234,10 +333,10 @@ export function CodeReset({ onDone }: { onDone: () => void }) {
 }
 
 export function CodeUnlock() {
-  const { a } = useLang();
+  const { a, lang } = useLang();
   const [asking, setAsking] = useState(false);
   const t = a.code;
-  const [value, setValue] = useState("");
+  const expiresAt = useCodeLock((s) => s.expiresAt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(false);
@@ -263,12 +362,7 @@ export function CodeUnlock() {
     },
     [a, t],
   );
-  const type = (next: string) => {
-    prepare();
-    if (next.length < 6) return setValue(next);
-    setValue("");
-    void send(next);
-  };
+  const onFull = useCallback((code: string) => void send(code), [send]);
 
   return (
     <main className="ch-page">
@@ -281,13 +375,13 @@ export function CodeUnlock() {
             {error}
           </div>
         )}
-        {/* Drawn anew after a try, so the field has the focus again. */}
-        {!busy && <CodeField label={a.code.title} value={value} disabled={false} autoFocus onChange={type} />}
+        <Keypad busy={busy} paused={asking} onFull={onFull} onTyping={prepare} />
         {retry && (
           <button type="button" className="ch-secondary" onClick={() => void send(null)}>
             {t.retry}
           </button>
         )}
+        {expiresAt > 0 && <p className="ch-code-hint ch-keypad-term">{t.termUntil(new Date(expiresAt).toLocaleString(lang === "zh" ? "zh-CN" : "en", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }))}</p>}
         <button type="button" className="ch-link ch-keypad-link" disabled={busy} onClick={() => setAsking(true)}>
           {t.usePassword}
         </button>
