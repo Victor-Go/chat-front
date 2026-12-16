@@ -32,7 +32,9 @@ function Keypad({ disabled, onFull, onTyping }: { disabled: boolean; onFull: (co
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (/^[0-9]$/.test(e.key) || e.key === "Backspace") press(e.key);
+      // With an input method switched on the key may arrive as "Process"; which key it was is still in `code`.
+      const key = e.key === "Process" || e.key === "Unidentified" ? (/^(?:Digit|Numpad)([0-9])$/.exec(e.code)?.[1] ?? (e.code === "Backspace" ? "Backspace" : "")) : e.key;
+      if (/^[0-9]$/.test(key) || key === "Backspace") press(key);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -49,7 +51,7 @@ function Keypad({ disabled, onFull, onTyping }: { disabled: boolean; onFull: (co
           k === "" ? (
             <span key="gap" />
           ) : (
-            <button key={k} type="button" disabled={disabled} aria-label={k === "Backspace" ? a.code.erase : k} onClick={() => press(k)}>
+            <button key={k} type="button" disabled={disabled} aria-label={k === "Backspace" ? a.code.erase : k} onMouseDown={(e) => e.preventDefault() /* a clicked key keeps no focus, or Enter and Space would press it again */} onClick={() => press(k)}>
               {k === "Backspace" ? <Delete size={24} aria-hidden="true" /> : k}
             </button>
           ),
