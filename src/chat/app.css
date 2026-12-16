@@ -1962,6 +1962,7 @@ section > .ch-primary {
 /* ---- sign-in with a short code ---- */
 .ch-keypad { display: flex; flex-direction: column; align-items: center; gap: 24px; margin: 20px 0 12px; }
 .ch-keypad-title { text-align: center; font-size: 1.15rem; margin: 0; }
+.ch-keypad-field { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .ch-keypad-dots { display: flex; gap: 14px; }
 .ch-keypad-dots span { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0.55; }
 .ch-keypad-dots span.on { background: currentColor; opacity: 1; }
