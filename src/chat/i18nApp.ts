@@ -182,6 +182,7 @@ const zh = {
   language: "语言",
   code: {
     title: "六位密码",
+    lockNow: "立即锁定",
     form: {
       title: "设置六位密码",
       hint: "锁定后输入六位密码即可解锁（需要联网）。",
@@ -854,6 +855,7 @@ const en: AppMessages = {
   language: "Language",
   code: {
     title: "Unlock code",
+    lockNow: "Lock now",
     form: {
       title: "Set an unlock code",
       hint: "When the page locks, 6 digits open it again (the network is needed).",
