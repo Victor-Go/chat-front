@@ -166,7 +166,7 @@ export function derSignature(raw: Uint8Array): Uint8Array {
 }
 
 /**
- * Registers this browser. It takes the ticket of the password sign-in that just happened or, given `by`, the password or a proof of it.
+ * Registers this browser. It takes the ticket of the password sign-in that just happened or, given `by`, the password.
  * `duress` null: the server gets a random value of the same shape.
  */
 export async function enroll(code: string, duress: string | null, days: Days, by?: EnrollBy, onProgress?: OnProgress): Promise<void> {
@@ -233,13 +233,13 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
   const { attemptId, verifier } = pending;
   for (let tries = 0; ; tries++) {
     try {
-      taking();
       prepare();
       if (!work) return { kind: "gone", reason: "ended" };
       const pow = await work.solved;
       work = null; // a challenge is used once
       const raw = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, r.sign, bytes(utf8(`chat-unlock-v1\n${r.deviceId}\n${pow.id}\n${attemptId}\n${verifier}`)));
       const signature = toB64(derSignature(new Uint8Array(raw)));
+      taking(); // here and not earlier: the proof of work may take longer than the other tabs listen for
       const answer = await unlockRequest<Answer>("/auth/device/unlock", { deviceId: r.deviceId, attemptId, verifier, pow, signature, client });
       pending = null;
       if (answer.k === "wiped") {

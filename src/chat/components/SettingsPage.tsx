@@ -272,7 +272,7 @@ export function SettingsFlow() {
   const { path } = useLocation();
   const detail = DETAILS.find((d) => path === PATH.settingsDetail(d)) ?? null;
   const setDetail = (d: Detail) => go(PATH.settingsDetail(d));
-  // Also right after the code is switched off: there is no such page any more.
+  // A one-time sign-in has no such page.
   useEffect(() => {
     if (detail === "code" && !kept) go(PATH.settingsDetail("password"));
   }, [detail, kept]);

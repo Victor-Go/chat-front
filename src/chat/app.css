@@ -1048,19 +1048,6 @@ html[data-covered] #root {
   padding: 12px 0;
 }
 
-.ch-code-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ch-code-row .ch-code {
-  flex: 1;
-  min-width: 160px;
-  margin-top: 0;
-}
-
 .ch-indent {
   margin-left: 26px;
 }
@@ -1967,7 +1954,6 @@ section > .ch-primary {
 .ch-card.ch-keypad-card { background: transparent; border: none; }
 .ch-code-form { display: flex; flex-direction: column; gap: 12px; }
 .ch-code-hint { margin: 0; font-size: 0.85rem; opacity: 0.65; }
-.ch-code-section { font-weight: 600; margin-top: 6px; }
 .ch-code-field { display: flex; flex-direction: column; gap: 6px; }
 .ch-code-field span { font-size: 0.9rem; opacity: 0.75; }
 .ch-code-field input { min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(118, 118, 128, 0.25); background: rgba(118, 118, 128, 0.08); color: inherit; font-size: 1.2rem; letter-spacing: 0.4em; outline: none; }

@@ -84,7 +84,7 @@ export function CodeSetup({ onDone }: { onDone: () => void }) {
       // The ticket of the sign-in lasts ten minutes. Without one it is the password, with no word about it.
       if (password === null && e instanceof ApiError && e.code === "pow_invalid") setPassword("");
       else {
-        setError(errorOf(a, e));
+        setError(password !== null && e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e));
         if (password !== null) setPassword("");
       }
       setBusy(false);

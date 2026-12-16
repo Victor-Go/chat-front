@@ -141,6 +141,12 @@ const s = {
   unreachable: () => {},
 };
 
+/**
+ * Why the server closed the socket for good. "session" is its word for a session that ran out (nobody heard from it, or its time is over):
+ * nobody signed this person out, so what is kept for the unlock code stays.
+ */
+export const finalWhy = (reason: string): LockWhy => (reason === "session" ? "expired" : reason === "replaced" ? "replaced" : "kicked");
+
 /** For the tests only: the module's state, so that a test can give it a key and a socket without running a sign-in. */
 export const testHooks = { s };
 
@@ -283,8 +289,9 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
       },
       onFinal: (reason) => {
         if (!mine()) return;
-        s.signedOutByServer(session.userId);
-        lock(s.lockNotice(reason === "replaced" ? "replaced" : "kicked"));
+        const why = finalWhy(reason);
+        if (why !== "expired") s.signedOutByServer(session.userId);
+        lock(s.lockNotice(why));
       },
     });
     s.ws = sock;
@@ -311,7 +318,6 @@ export const onSignInGone = (f: (userId: string) => void): void => {
 export const onPasswordSignIn = (hooks: typeof s.password): void => {
   s.password = hooks;
 };
-export const enrollTicket = (): string | null => s.enrollTicket;
 /** A call of the sign-in with a code: no session is needed, and a 401 is about the code, not about a session. */
 export const unlockRequest = <T>(path: string, body: unknown): Promise<T> => api().request<T>("POST", path, body, { keepSession: true });
 /** What lets a registration for a code be made, besides the sign-in's ticket: the account password. */
@@ -2047,11 +2053,6 @@ export async function changeHandle(handle: string, onProgress: OnProgress): Prom
   patch({ me: { ...me(), handle: r.handle } });
 }
 
-/**
- * Proves the password for one action: the work is spent at `verify/start` (named by the purpose), a fresh OPAQUE exchange follows,
- * and the answer is a one-time proof the action takes in place of the password. A wrong password stops here, before `verify/finish`,
- * and never ends the session.
- */
 interface Verification {
   verifyId: string;
   finishLoginRequest: string;
@@ -2076,6 +2077,7 @@ async function beginVerify(password: string, purpose: "password" | "delete" | "u
   }
 }
 
+/** For the actions that take a one-time proof in place of the password (opaque.md): the message goes to `verify/finish`, which answers with it. */
 async function stepUp(password: string, purpose: "password" | "delete" | "unlock" | "wipeall", onProgress?: OnProgress): Promise<string> {
   const v = await beginVerify(password, purpose, onProgress);
   const r = await api().request<{ proof: string }>("POST", "/auth/verify/finish", v, { keepSession: true });

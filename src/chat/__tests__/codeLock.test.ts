@@ -52,7 +52,12 @@ vi.mock("../client", () => ({
     return answer();
   },
 }));
-vi.mock("../workers/client", () => ({ solveInWorkers: async () => [1] }));
+vi.mock("../workers/client", () => ({
+  solveInWorkers: async () => {
+    calls.push({ path: "solved", body: {} });
+    return [1];
+  },
+}));
 
 const lockModule = await import("../codeLock");
 const { derSignature, enroll, forget, load, unlock, useCodeLock, choosePassword, giveUp, signOut } = lockModule;
@@ -95,6 +100,16 @@ describe("sign-in with a short code", () => {
     answer = () => ({ k: "ok", share: "b3RoZXJvdGhlcm90aGVyb3RoZXJvdGhlcm90aGVyb3Q", session: {} });
     expect(await unlock("482915", {})).toEqual({ kind: "gone", reason: "ended" });
     expect(resumed).toBeNull();
+  });
+
+  it("tells the other tabs it takes the session only once the proof of work is done", async () => {
+    const post = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation((m) => {
+      if (m === "taking") calls.push({ path: "taking", body: {} });
+    });
+    answer = () => ({ k: "ok", share, session: {} });
+    await unlock("482915", {});
+    post.mockRestore();
+    expect(calls.map((c) => c.path).filter((p) => p !== "/pow/challenge")).toEqual(["solved", "taking", "/auth/device/unlock"]);
   });
 
   it("keeps the registration after a wrong code", async () => {
