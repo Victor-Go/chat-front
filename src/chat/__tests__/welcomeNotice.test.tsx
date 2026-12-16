@@ -19,7 +19,7 @@ describe("the notice after an account is created", () => {
   it("is shown while welcome is set, with the person's own idle time, and closes for good", () => {
     useChat.setState({ welcome: true });
     render(<WelcomeNotice />);
-    expect(screen.getByText("无操作 5 分钟后会自动锁定（设了六位密码时）或登出，并清空所有信息。")).toBeTruthy();
+    expect(screen.getByText("无操作 5 分钟后会自动登出并清空所有信息。")).toBeTruthy();
     expect(screen.getByText(/关闭标签页就会登出/)).toBeTruthy();
     fireEvent.click(screen.getByText("知道了"));
     expect(useChat.getState().welcome).toBe(false);

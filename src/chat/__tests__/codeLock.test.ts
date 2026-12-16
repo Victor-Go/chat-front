@@ -11,13 +11,25 @@ const calls: { path: string; body: Record<string, unknown> }[] = [];
 let answer: () => unknown = () => ({});
 let resumed: Uint8Array | null = null;
 let enrolled: Record<string, unknown> = {};
-let gone: () => void = () => {};
+let gone: (userId: string) => void = () => {};
+let password = { deviceToKeep: (): string | undefined => undefined, signedIn: () => {} };
 const removed = vi.fn(async () => {});
+let disk: { deviceId: string } | null = null;
+
+vi.mock("../codeStore", () => ({
+  readStored: async () => disk,
+  writeStored: async (value: { deviceId: string } | null) => {
+    disk = value;
+  },
+}));
 
 vi.mock("../client", () => ({
   masterKey: () => mk.slice(),
-  onSignInGone: (f: () => void) => {
+  onSignInGone: (f: (userId: string) => void) => {
     gone = f;
+  },
+  onPasswordSignIn: (hooks: typeof password) => {
+    password = hooks;
   },
   logout: async () => {},
   removeDevice: () => removed(),
@@ -37,7 +49,7 @@ vi.mock("../client", () => ({
 vi.mock("../workers/client", () => ({ solveInWorkers: async () => [1] }));
 
 const lockModule = await import("../codeLock");
-const { derSignature, enroll, forget, unlock, useCodeLock, signOut } = lockModule;
+const { derSignature, enroll, forget, load, unlock, useCodeLock, choosePassword, signOut } = lockModule;
 const share = "c2hhcmVzaGFyZXNoYXJlc2hhcmVzaGFyZXNoYXJlc2g";
 const sent = () => calls.filter((c) => c.path === "/auth/device/unlock").map((c) => c.body);
 const gone410 = (reason?: string) => () => {
@@ -46,10 +58,11 @@ const gone410 = (reason?: string) => () => {
 
 beforeEach(async () => {
   forget();
+  choosePassword(false);
   calls.length = 0;
   resumed = null;
   removed.mockClear();
-  useChat.setState({ ...initialState, phase: "ready" });
+  useChat.setState({ ...initialState, phase: "ready", me: { userId: "u1", handle: "u1", role: "user", publicKey: "" } });
   await enroll("482915", "730164", 7);
 });
 
@@ -114,8 +127,42 @@ describe("sign-in with a short code", () => {
     expect(c.attemptId).not.toBe(a.attemptId);
   });
 
-  it("is dropped when the sign-in is over for good, and taken off the account when the person signs out", async () => {
-    gone();
+  it("is stored, so another tab or a reload asks for the code", async () => {
+    expect(disk?.deviceId).toBe("dev1");
+    useCodeLock.setState({ loaded: false, stored: false, registered: false });
+    await load();
+    expect(useCodeLock.getState()).toMatchObject({ loaded: true, stored: true, registered: true });
+  });
+
+  it("is left alone by a one-time sign-in, which names it to the server and does not take it along when it signs out", async () => {
+    expect(password.deviceToKeep()).toBe("dev1");
+    password.signedIn();
+    expect(useCodeLock.getState()).toMatchObject({ stored: true, registered: false });
+    await signOut();
+    expect(removed).not.toHaveBeenCalled();
+    expect(disk?.deviceId).toBe("dev1");
+  });
+
+  it("stays while the person looks at the sign-in page", () => {
+    choosePassword(true);
+    expect(useCodeLock.getState().registered).toBe(false);
+    choosePassword(false);
+    expect(useCodeLock.getState().registered).toBe(true);
+  });
+
+  it("does not delete a newer registration another tab has stored", async () => {
+    answer = () => {
+      disk = { ...disk!, deviceId: "dev2" };
+      throw new ApiError(410, "device_revoked" as never);
+    };
+    expect((await unlock("482915", {})).kind).toBe("gone");
+    expect(disk?.deviceId).toBe("dev2");
+  });
+
+  it("is dropped when this person's registration is over for good, and taken off the account when the person signs out", async () => {
+    gone("somebody-else");
+    expect(useCodeLock.getState().registered).toBe(true);
+    gone("u1");
     expect(useCodeLock.getState().registered).toBe(false);
     await enroll("482915", null, 1);
     await signOut();

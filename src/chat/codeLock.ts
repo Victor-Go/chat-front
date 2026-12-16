@@ -1,6 +1,7 @@
 /**
- * Sign-in with a short code (docs/app-unlock.md of the server, section 3b). The registration, its keys (not extractable) and the box that holds
- * the master key live in this tab's memory and nowhere else: a reload or closing the tab loses them. The server checks and counts every code.
+ * Sign-in with a short code (docs/app-unlock.md of the server, section 3b): the kept sign-in. The registration, its keys (not extractable) and
+ * the box that holds the master key are stored for the origin, so a new tab or a reload asks for the code. The server checks and counts every code.
+ * A sign-in with the password makes this tab a one-time one: it leaves the registration alone unless it sets a code of its own.
  */
 import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
@@ -9,7 +10,8 @@ import { randomBytes } from "../lib/crypto/secrets";
 import { utf8 } from "../lib/crypto/aead";
 import { create } from "zustand";
 import { lockAdmin } from "./adminLock";
-import { enrollDevice, logout, masterKey, onSignInGone, removeDevice, resume, unlockRequest, type OnProgress, type SessionPayload } from "./client";
+import { enrollDevice, logout, masterKey, onPasswordSignIn, onSignInGone, removeDevice, resume, unlockRequest, type OnProgress, type SessionPayload } from "./client";
+import { readStored, writeStored, type Stored } from "./codeStore";
 import { fromB64, toB64 } from "./crypto/b64";
 import { ApiError } from "./net/api";
 import { useChat } from "./store";
@@ -19,28 +21,70 @@ import type { Challenge } from "./workers/solve";
 export const DAYS = [1, 3, 7, 14] as const;
 export type Days = (typeof DAYS)[number];
 
-interface Registration {
-  deviceId: string;
-  salt: Uint8Array;
-  expiresAt: number;
-  sign: CryptoKey;
-  hmac: CryptoKey;
-  outer: CryptoKey;
-  box: { iv: Uint8Array; ct: Uint8Array };
-}
+type Registration = Stored;
 
 let reg: Registration | null = null;
+/** This tab was signed in with the password and has set no code since: the registration, if there is one, is not this tab's. */
+let oneTime = false;
 
-/** What the screens look at: whether this tab has a registration, and until when. Nothing secret. */
-export const useCodeLock = create<{ registered: boolean; expiresAt: number }>(() => ({ registered: false, expiresAt: 0 }));
+/**
+ * What the screens look at. Nothing secret. `stored`: this browser has a registration. `registered`: it has one and this tab goes by it
+ * (locked, it asks for the code; signed in, it is a kept sign-in). `loaded`: the store has been read.
+ */
+export const useCodeLock = create<{ loaded: boolean; stored: boolean; registered: boolean; expiresAt: number }>(() => ({ loaded: false, stored: false, registered: false, expiresAt: 0 }));
 
-export function forget(): void {
-  reg = null;
-  work = null;
-  pending = null;
-  useCodeLock.setState({ registered: false, expiresAt: 0 });
+function show(): void {
+  useCodeLock.setState({ stored: reg !== null, registered: reg !== null && !oneTime, expiresAt: reg?.expiresAt ?? 0 });
 }
-onSignInGone(forget);
+
+function adopt(next: Registration | null): void {
+  if (next?.deviceId !== reg?.deviceId) work = pending = null;
+  reg = next;
+  show();
+}
+
+const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("chat-code");
+
+async function put(next: Registration | null): Promise<void> {
+  adopt(next);
+  await writeStored(next);
+  channel?.postMessage(null);
+}
+
+/** Reads what is stored: at the start, and whenever another tab has changed it. */
+export async function load(): Promise<void> {
+  const found = await readStored();
+  if (found !== undefined) adopt(found);
+  useCodeLock.setState({ loaded: true });
+}
+channel?.addEventListener("message", () => void load());
+
+/** The registration is over for this browser. */
+export function forget(): void {
+  adopt(null);
+  void writeStored(null).then(() => channel?.postMessage(null));
+}
+
+/** The same for one registration: another tab may have stored a newer one meanwhile. */
+async function drop(deviceId: string): Promise<void> {
+  const found = await readStored();
+  if (found && found.deviceId !== deviceId) return adopt(found);
+  await put(null);
+}
+
+/** Between the sign-in page and the code screen, in this tab only. */
+export function choosePassword(on: boolean): void {
+  oneTime = on;
+  show();
+}
+
+onSignInGone((userId) => {
+  if (reg && reg.userId === userId) forget();
+});
+onPasswordSignIn({
+  deviceToKeep: () => reg?.deviceId,
+  signedIn: () => choosePassword(true),
+});
 
 const ARGON = { m: 8 * 1024, t: 2, p: 1, dkLen: 32 };
 const LOCAL = utf8("chat/web/local/v1");
@@ -99,7 +143,8 @@ export function derSignature(raw: Uint8Array): Uint8Array {
  */
 export async function enroll(code: string, duress: string | null, days: Days, password?: string, onProgress?: OnProgress): Promise<void> {
   const mk = masterKey();
-  if (!mk) throw new ApiError(401, "unauthorized");
+  const userId = useChat.getState().me?.userId;
+  if (!mk || !userId) throw new ApiError(401, "unauthorized");
   try {
     const usage = { name: "ECDSA", namedCurve: "P-256" };
     const pair = await crypto.subtle.generateKey(usage, false, ["sign", "verify"]);
@@ -113,9 +158,8 @@ export async function enroll(code: string, duress: string | null, days: Days, pa
     const box = await boxUp(r.share, outer, mk);
     // Signed out while this was under way (idle, a sign-in elsewhere): there is nothing to keep.
     if (useChat.getState().phase !== "ready") throw new ApiError(401, "unauthorized");
-    forget();
-    reg = { deviceId: r.deviceId, salt, expiresAt: r.expiresAt, sign: pair.privateKey, hmac, outer, box };
-    useCodeLock.setState({ registered: true, expiresAt: r.expiresAt });
+    oneTime = false;
+    await put({ deviceId: r.deviceId, userId, salt, expiresAt: r.expiresAt, sign: pair.privateKey, hmac, outer, box });
   } finally {
     mk.fill(0);
   }
@@ -148,6 +192,9 @@ interface Answer {
 
 /** Sends a code; with null, the last one again (after a failure that brought no answer). */
 export async function unlock(code: string | null, client: unknown): Promise<UnlockResult> {
+  // Another tab may have set the codes again, or ended them.
+  const found = await readStored();
+  if (found !== undefined) adopt(found);
   const r = reg;
   if (!r) return { kind: "gone", reason: "ended" };
   if (code !== null) {
@@ -167,7 +214,7 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
       const answer = await unlockRequest<Answer>("/auth/device/unlock", { deviceId: r.deviceId, attemptId, verifier, pow, signature, client });
       pending = null;
       if (answer.k === "wiped") {
-        forget();
+        await drop(r.deviceId);
         return { kind: "gone", reason: "duress" };
       }
       if (!answer.share || !answer.session) return { kind: "retry", error: new ApiError(0, "internal") };
@@ -175,7 +222,7 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
       try {
         mk = await unbox(answer.share, r);
       } catch {
-        forget();
+        await drop(r.deviceId);
         return { kind: "gone", reason: "ended" };
       }
       await resume(answer.session, mk);
@@ -191,7 +238,7 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
         return { kind: "wrong", attemptsLeft: Number(e.extra.attemptsLeft ?? 0) };
       }
       if (code_ === "device_revoked" || code_ === "bad_signature") {
-        forget();
+        await drop(r.deviceId);
         const reason = e.extra.reason;
         return { kind: "gone", reason: reason === "attempts" || reason === "expired" ? reason : "ended" };
       }
@@ -203,12 +250,15 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
 /** The person switches the code off (needs a live session). */
 export async function remove(): Promise<void> {
   await removeDevice();
-  forget();
+  oneTime = true; // this tab stays signed in, now without a code
+  await put(null);
 }
 
-/** The person signs out: the registration goes with the session. */
+/** The person signs out. A kept sign-in takes its registration with it; a one-time one leaves it alone. */
 export async function signOut(): Promise<void> {
-  if (reg) await removeDevice().catch(() => undefined);
-  forget();
+  if (reg && !oneTime && reg.userId === useChat.getState().me?.userId) {
+    await removeDevice().catch(() => undefined);
+    await drop(reg.deviceId);
+  }
   await logout();
 }

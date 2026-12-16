@@ -63,8 +63,8 @@ function PasswordMenu() {
   return (
     <Group>
       <Row icon={<Icon color="#8e8e93"><KeyRound size={18} /></Icon>} title={a.accountPassword} chevron onClick={() => go(PATH.settingsDetail("account"))} />
-      <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => go(PATH.settingsDetail("code"))} />
-      <Row icon={<Icon color="#ff3b30"><ShieldAlert size={18} /></Icon>} title={a.code.duressTitle} chevron onClick={() => go(PATH.settingsDetail("duress"))} />
+      {registered && <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => go(PATH.settingsDetail("code"))} />}
+      {registered && <Row icon={<Icon color="#ff3b30"><ShieldAlert size={18} /></Icon>} title={a.code.duressTitle} chevron onClick={() => go(PATH.settingsDetail("duress"))} />}
     </Group>
   );
 }
@@ -290,6 +290,8 @@ function DeletePage() {
 export function SettingsFlow() {
   const { lang, a } = useLang();
   const me = useChat((s) => s.me)!;
+  // A one-time sign-in has no codes: they are chosen right after the password, together with the term.
+  const kept = useCodeLock((s) => s.registered);
   const sound = useChat((s) => s.sound);
   const { path } = useLocation();
   const detail = DETAILS.find((d) => path === PATH.settingsDetail(d)) ?? null;
@@ -314,8 +316,8 @@ export function SettingsFlow() {
       <Page title={titles[detail]} onBack={() => go(inPassword ? PATH.settingsDetail("password") : PATH.settings)} backLabel={inPassword ? a.passwordSection : a.settingsTitle}>
         {detail === "language" && <LanguagePage />}
         {detail === "sound" && <SoundPage />}
-        {detail === "code" && <CodePage />}
-        {detail === "duress" && <DuressPage />}
+        {detail === "code" && kept && <CodePage />}
+        {detail === "duress" && kept && <DuressPage />}
         {detail === "notifications" && <NotificationsPage />}
         {detail === "handle" && <HandlePage />}
         {detail === "password" && <PasswordMenu />}

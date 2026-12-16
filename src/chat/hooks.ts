@@ -1,19 +1,21 @@
 import { useEffect, useState } from "react";
 import { callInProgress, lock, touch } from "./client";
 import { useCodeLock } from "./codeLock";
-import { IDLE_MINUTES, useChat } from "./store";
+import { LOCK_MINUTES, useChat } from "./store";
 
 /** Anything the user does with the page counts, including swiping. A mouse only counts when it really moves (see MOVE_*). */
 // Not "scroll": the chat scrolls itself to a new message, and that must not look like the person. A scroll by the person comes
 // with a touch, a wheel, a key or a pointer.
 const ACTIVITY = ["pointerdown", "touchstart", "touchmove", "wheel", "keydown", "input"] as const;
 const WARN_MS = 30_000;
+/** The server ends a session nobody is heard from for ten minutes, and a one-time sign-in may be left alone for longer than that. */
+const BEAT_MS = 4 * 60_000;
 /** A mouse or pen moving at least this many pixels within this time is activity; a nudge of the desk or a twitch is not. */
 const MOVE_PX = 10;
 const MOVE_MS = 1000;
 
 /**
- * After IDLE_MINUTES without activity the page locks when a short code is set, and signs out otherwise. The last-activity time is a plain number in memory, so a
+ * Without activity a kept sign-in locks after LOCK_MINUTES, and a one-time one signs out after the minutes chosen for it. The last-activity time is a plain number in memory, so a
  * phone that was in the background is judged by the clock when the page comes back, not by a timer that
  * the OS may have frozen. Nothing is stored.
  */
@@ -25,16 +27,22 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
       return;
     }
     let last = Date.now();
-    const limit = IDLE_MINUTES * 60_000;
+    let beat = last;
     const check = () => {
+      const minutes = useCodeLock.getState().registered ? LOCK_MINUTES : useChat.getState().idleMinutes;
+      const limit = minutes * 60_000;
       // A voice call is activity: the person is talking, not idle, and signing them out would cut the call.
       if (callInProgress()) last = Date.now();
       const idle = Date.now() - last;
       // The term of the password sign-in is over, however busy the page is: the code screen comes up and the server answers there.
       const term = useCodeLock.getState();
       if (term.registered && !callInProgress() && Date.now() + useChat.getState().clockSkew >= term.expiresAt) return lock(null);
-      if (idle >= limit) lock(term.registered ? null : idleNotice(IDLE_MINUTES));
-      else setWarning(limit - idle <= WARN_MS);
+      if (idle >= limit) return lock(term.registered ? null : idleNotice(minutes));
+      setWarning(limit - idle <= WARN_MS);
+      if (minutes > LOCK_MINUTES && Date.now() - beat >= BEAT_MS) {
+        beat = Date.now();
+        touch();
+      }
     };
     const onActivity = () => {
       last = Date.now();

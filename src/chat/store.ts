@@ -252,6 +252,8 @@ export interface ChatState {
   socket: SocketState;
   /** A password sign-in has just gone through: the page offers to set a short code. */
   offerCode: boolean;
+  /** A one-time sign-in ends after this many minutes without activity; chosen after the password, memory only. */
+  idleMinutes: number;
   notice: string | null;
   retentionDays: number;
   groupMax: number;
@@ -319,8 +321,10 @@ export function totalUnread(s: Pick<ChatState, "unread" | "contacts" | "groups" 
   return n;
 }
 
-/** Minutes without activity after which the page locks (with a short code set) or signs out. */
-export const IDLE_MINUTES = 5;
+/** Minutes without activity after which a kept sign-in locks. */
+export const LOCK_MINUTES = 5;
+/** What a one-time sign-in may choose instead. */
+export const IDLE_CHOICES = [5, 10, 30, 60] as const;
 
 export const initialState: ChatState = {
   phase: "out",
@@ -345,6 +349,7 @@ export const initialState: ChatState = {
   popup: null,
   socket: "idle",
   offerCode: false,
+  idleMinutes: 5,
   notice: null,
   retentionDays: 30,
   groupMax: GROUP_MAX,

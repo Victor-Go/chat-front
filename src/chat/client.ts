@@ -128,8 +128,10 @@ const s = {
   lastTouch: 0,
   /** The ticket of this password sign-in, until it is used or the session ends. */
   enrollTicket: null as string | null,
-  /** Called when the sign-in is over for good (signed out, kicked, replaced, password changed), not when it merely locked. */
-  signInGone: () => {},
+  /** Called when this person's registration for a code is over (password changed, account deleted). */
+  signInGone: (_userId: string) => {},
+  /** What the registration for a code has to say to a sign-in with the password (codeLock.ts). */
+  password: { deviceToKeep: (): string | undefined => undefined, signedIn: () => {} },
   /** The call id the server was last told this page is in (null: none), so that starting or leaving a call is reported at once. */
   reportedCall: null as string | null,
   notifyTitle: (_handle: string) => "",
@@ -206,7 +208,7 @@ export async function register(handle: string, password: string, inviteCode: str
     const wrappedMK = await wrapMasterKey(mk, kek);
     at(5)({ step: "create" });
     const session = await api().post<SessionPayload>("/auth/register/finish", { regId: start.regId, registrationRecord: done.registrationRecord, publicKey: identity.publicKey, wrappedMK, client: clientInfo() });
-    s.signInGone();
+    s.password.signedIn();
     await establish(session, mk, identity.seed, at(6));
     s.enrollTicket = session.enrollTicket ?? null;
     patch({ welcome: true, offerCode: true });
@@ -230,9 +232,9 @@ export async function login(handle: string, password: string, onProgress: OnProg
     if (!done) throw wrongPassword();
     kek = done.kek;
     onProgress({ step: "server" });
-    const session = await api().post<SessionPayload>("/auth/login/finish", { loginId: start.loginId, finishLoginRequest: done.finishLoginRequest, client: clientInfo() });
+    const session = await api().post<SessionPayload>("/auth/login/finish", { loginId: start.loginId, finishLoginRequest: done.finishLoginRequest, keepDevice: s.password.deviceToKeep(), client: clientInfo() });
     const mk = await unwrapMasterKey(session.wrappedMK, kek);
-    s.signInGone(); // a sign-in with the password ends any registration for a code
+    s.password.signedIn();
     await establish(session, mk, null, onProgress);
     s.enrollTicket = session.enrollTicket ?? null;
     patch({ offerCode: true });
@@ -280,7 +282,7 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
       },
       onFinal: (reason) => {
         if (!mine()) return;
-        s.signInGone();
+        // A registration for a code is left as it is: if the server ended it too, it says so when the code is entered.
         lock(s.lockNotice(reason === "replaced" ? "replaced" : "kicked"));
       },
     });
@@ -298,8 +300,11 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
 }
 
 /** For sign-in with a short code (codeLock.ts; the Android app has its own): the master key, and signing in with a session the server opened for a code. */
-export const onSignInGone = (f: () => void): void => {
+export const onSignInGone = (f: (userId: string) => void): void => {
   s.signInGone = f;
+};
+export const onPasswordSignIn = (hooks: typeof s.password): void => {
+  s.password = hooks;
 };
 export const enrollTicket = (): string | null => s.enrollTicket;
 /** A call of the sign-in with a code: no session is needed, and a 401 is about the code, not about a session. */
@@ -2075,7 +2080,7 @@ export async function changePassword(current: string, next: string, onProgress?:
     await api().request("POST", "/auth/password/finish", { pwId: start.pwId, registrationRecord: done.registrationRecord, wrappedMK }, { keepSession: true });
     s.wrappedMK = wrappedMK;
     s.enrollTicket = null;
-    s.signInGone(); // the server has ended the registration for a code
+    s.signInGone(me().userId); // the server has ended the registration for a code
   } finally {
     kek?.fill(0);
     flow.wipe();
@@ -2091,7 +2096,7 @@ export async function unlockAdmin(password: string, onProgress?: OnProgress): Pr
 export async function deleteAccount(password: string, onProgress?: OnProgress): Promise<void> {
   const proof = await stepUp(password, "delete", onProgress);
   await api().request("POST", "/auth/delete", { proof }, { keepSession: true });
-  s.signInGone();
+  s.signInGone(me().userId);
   lock(null);
 }
 

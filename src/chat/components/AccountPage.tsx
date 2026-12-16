@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { isEmbeddedOrOpened } from "../../lib/isolation";
 import { estimateBits } from "../../lib/crypto/strength";
 import { Cancelled, cancelWorkNow as cancelWork, login, register, type Progress } from "../client";
+import { useCodeLock, choosePassword } from "../codeLock";
 import { errorOf } from "../i18nApp";
 import { ApiError } from "../net/api";
 import { patch, useChat } from "../store";
@@ -22,6 +23,7 @@ export function AccountPage() {
   const { m, a, toggle } = useLang();
   const { state, connectivity, recheck } = useHealth();
   const lockNotice = useChat((s) => s.notice);
+  const stored = useCodeLock((s) => s.stored);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [mode, setMode] = useState<Mode>("in");
   const [handle, setHandle] = useState("");
@@ -231,6 +233,11 @@ export function AccountPage() {
           ) : (
             <button type="button" className="ch-primary" onClick={enter}>
               {signUp ? m.submitSignUp : m.submitSignIn}
+            </button>
+          )}
+          {stored && !progress && (
+            <button type="button" className="ch-link ch-code-link" onClick={() => choosePassword(false)}>
+              {a.code.useCode}
             </button>
           )}
         </div>

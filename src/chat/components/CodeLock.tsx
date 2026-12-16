@@ -1,108 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Delete } from "lucide-react";
+import { useCallback, useState } from "react";
 import { clientInfo } from "../clientInfo";
 import { codeProblem, pairProblem } from "../codes";
-import { DAYS, enroll, forget, prepare, signOut, unlock, type Days } from "../codeLock";
+import { DAYS, enroll, prepare, signOut, unlock, choosePassword, type Days } from "../codeLock";
 import type { Progress } from "../client";
+import { onEnter } from "../keys";
 import { errorOf } from "../i18nApp";
 import { ApiError } from "../net/api";
-import { patch } from "../store";
+import { IDLE_CHOICES, patch } from "../store";
 import { useLang } from "../useChat";
 import { Secret } from "./Secret";
 import { NO_AUTOFILL } from "./noAutofill";
 import { Steps } from "./ui";
 
-/** The keys of a code: on screen, and from a hardware keyboard. */
-function Pad({ disabled, onKey: press }: { disabled: boolean; onKey: (key: string) => void }) {
-  const { a } = useLang();
-  // What the keyboard types into. Keys that go to the page itself are taken by browser extensions (digits are commands in some) and by
-  // input methods; in a password field neither happens. It shows nothing and opens no on-screen keyboard.
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const take = () => {
-      const at = document.activeElement;
-      if (!at || at === document.body) field.current?.focus({ preventScroll: true });
-    };
-    const later = () => window.setTimeout(take);
-    take();
-    window.addEventListener("focus", take);
-    document.addEventListener("focusout", later);
-    document.addEventListener("pointerup", later);
-    return () => {
-      window.removeEventListener("focus", take);
-      document.removeEventListener("focusout", later);
-      document.removeEventListener("pointerup", later);
-    };
-  }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      // With an input method switched on the key may arrive as "Process"; which key it was is still in `code`.
-      const key = e.key === "Process" || e.key === "Unidentified" ? (/^(?:Digit|Numpad)([0-9])$/.exec(e.code)?.[1] ?? (e.code === "Backspace" ? "Backspace" : "")) : e.key;
-      if (!/^[0-9]$/.test(key) && key !== "Backspace") return;
-      e.preventDefault();
-      press(key);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [press]);
+/** One code: an ordinary password field that takes six digits, typed with the device's own keyboard. */
+function CodeField({ label, value, onChange, disabled, autoFocus, enter }: { label: string; value: string; onChange: (v: string) => void; disabled: boolean; autoFocus?: boolean; enter?: () => void }) {
   return (
-    <>
-      <input
-        ref={field}
-        {...NO_AUTOFILL}
-        className="ch-keypad-field"
-        type="password"
-        inputMode="none"
-        aria-label={a.code.enter}
-        value=""
-        onChange={(e) => {
-          // Digits that arrived with no key event of their own.
-          for (const d of e.target.value.replace(/[^0-9]/g, "")) press(d);
-        }}
-      />
-      <div className="ch-keypad-keys">
-        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "Backspace"].map((k) =>
-          k === "" ? (
-            <span key="gap" />
-          ) : (
-            <button key={k} type="button" disabled={disabled} aria-label={k === "Backspace" ? a.code.erase : k} onMouseDown={(e) => e.preventDefault() /* a clicked key keeps no focus, or Enter and Space would press it again */} onClick={() => press(k)}>
-              {k === "Backspace" ? <Delete size={24} aria-hidden="true" /> : k}
-            </button>
-          ),
-        )}
-      </div>
-    </>
-  );
-}
-
-/** Six dots and a keypad. `onFull` gets the code once, and the dots empty. */
-function Keypad({ disabled, onFull, onTyping }: { disabled: boolean; onFull: (code: string) => void; onTyping?: () => void }) {
-  const [value, setValue] = useState("");
-  const typed = useRef("");
-  const press = useCallback(
-    (key: string) => {
-      if (disabled) return;
-      onTyping?.();
-      typed.current = key === "Backspace" ? typed.current.slice(0, -1) : (typed.current + key).slice(0, 6);
-      if (typed.current.length === 6) {
-        const code = typed.current;
-        typed.current = "";
-        onFull(code);
-      }
-      setValue(typed.current);
-    },
-    [disabled, onFull, onTyping],
-  );
-  return (
-    <div className="ch-keypad">
-      <div className="ch-keypad-dots" aria-hidden="true">
-        {Array.from({ length: 6 }, (_, i) => (
-          <span key={i} className={i < value.length ? "on" : undefined} />
-        ))}
-      </div>
-      <Pad disabled={disabled} onKey={press} />
-    </div>
+    <label className="ch-code-field">
+      <span>{label}</span>
+      <input {...NO_AUTOFILL} type="password" inputMode="numeric" value={value} disabled={disabled} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))} onKeyDown={onEnter(enter)} />
+    </label>
   );
 }
 
@@ -110,53 +26,43 @@ const SLOTS = ["code", "again", "duress", "duressAgain"] as const;
 type Slot = (typeof SLOTS)[number];
 
 /**
- * Choosing the two codes and the term, on one page like the phone app's. Right after a password sign-in the sign-in's ticket is enough;
- * later, or when the ticket has run out, the password is asked for before the codes are saved.
+ * Right after a password sign-in this is two pages: the codes, which can be skipped, then how long (the term of the kept sign-in, or the idle
+ * time of a one-time one). `embedded` is setting the codes again from the settings: the codes only, since that must not renew the sign-in.
+ * The sign-in's ticket is enough at first; later, or when it has run out, the password is asked for before the codes are saved.
  */
 export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; embedded?: boolean }) {
   const { m, a } = useLang();
   const t = a.code;
   const f = t.form;
   const [values, setValues] = useState<Record<Slot, string>>({ code: "", again: "", duress: "", duressAgain: "" });
-  const typed = useRef(values);
-  const [active, setActive] = useState<Slot | null>("code");
+  const [page, setPage] = useState<"codes" | "days" | "idle">("codes");
   const [days, setDays] = useState<Days>(7);
-  // Not null: the password is asked for; what was chosen on the page stays.
+  const [minutes, setMinutes] = useState<number>(IDLE_CHOICES[0]);
+  // Not null: the password is asked for; what was chosen on the pages stays.
   const [password, setPassword] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
 
-  const press = useCallback(
-    (key: string) => {
-      if (!active || busy) return;
-      const value = typed.current[active];
-      if (key !== "Backspace" && value.length >= 6) return;
-      const next = key === "Backspace" ? value.slice(0, -1) : value + key;
-      typed.current = { ...typed.current, [active]: next };
-      setValues(typed.current);
-      // A full field hands over to the next one; after the last the keypad goes.
-      if (key !== "Backspace" && next.length === 6) setActive(SLOTS[SLOTS.indexOf(active) + 1] ?? null);
-    },
-    [active, busy],
-  );
+  const problem = (): string | null => {
+    const { code, again, duress, duressAgain } = values;
+    const own = codeProblem(code);
+    if (own) return t.problem[own];
+    if (code !== again) return t.mismatch;
+    if (!duress) return null;
+    const second = codeProblem(duress) ?? pairProblem(code, duress);
+    if (second) return t.problem[second];
+    return duress !== duressAgain ? t.mismatch : null;
+  };
 
   const save = async () => {
     if (busy || password === "") return;
-    const { code, again, duress, duressAgain } = typed.current;
-    const problem = codeProblem(code);
-    if (problem) return setError(t.problem[problem]);
-    if (code !== again) return setError(t.mismatch);
-    if (duress) {
-      const own = codeProblem(duress) ?? pairProblem(code, duress);
-      if (own) return setError(t.problem[own]);
-      if (duress !== duressAgain) return setError(t.mismatch);
-    }
-    setActive(null);
+    const wrong = problem();
+    if (wrong) return setError(wrong);
     setBusy(true);
     setError(null);
     try {
-      await enroll(code, duress || null, days, password ?? undefined, setProgress);
+      await enroll(values.code, values.duress || null, days, password ?? undefined, setProgress);
       onDone();
     } catch (e) {
       // The ticket of the sign-in lasts ten minutes. Without one it is the password, with no word about it.
@@ -170,21 +76,46 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
     }
   };
 
-  const field = (slot: Slot, label: string) => (
-    <div className="ch-code-field">
-      <span>{label}</span>
-      <button type="button" data-slot={slot} aria-label={label} aria-pressed={active === slot} disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => setActive(slot)}>
-        {Array.from(values[slot], (_, i) => (
-          <i key={i} aria-hidden="true" />
-        ))}
-      </button>
+  const next = () => {
+    const wrong = problem();
+    setError(wrong);
+    if (!wrong) setPage("days");
+  };
+  const skip = () => {
+    setValues({ code: "", again: "", duress: "", duressAgain: "" });
+    setError(null);
+    setPage("idle");
+  };
+  const oneTime = () => {
+    patch({ idleMinutes: minutes });
+    onDone();
+  };
+  const back = () => {
+    setError(null);
+    setPassword(null);
+    setPage("codes");
+  };
+
+  const field = (slot: Slot, label: string) => <CodeField label={label} value={values[slot]} disabled={busy} autoFocus={slot === "code"} onChange={(v) => setValues((old) => ({ ...old, [slot]: v }))} enter={embedded ? () => void save() : next} />;
+  const choices = <T extends number>(label: string, all: readonly T[], value: number, set: (v: T) => void, text: (v: T) => string) => (
+    <div className="ch-keypad-days" role="radiogroup" aria-label={label}>
+      {all.map((d) => (
+        <button key={d} type="button" role="radio" aria-checked={value === d} className="ch-tab" disabled={busy} onClick={() => set(d)}>
+          {text(d)}
+        </button>
+      ))}
     </div>
+  );
+  const primary = (label: string, run: () => void, off = false) => (
+    <button type="button" className="ch-primary" disabled={busy || off} onClick={run}>
+      {busy ? a.working : label}
+    </button>
   );
 
   const body = (
     <section className="ch-card ch-keypad-card ch-code-form" aria-labelledby="ch-keypad-title">
       <h1 id="ch-keypad-title" className="ch-keypad-title">
-        {password !== null ? t.password : f.title}
+        {password !== null ? t.password : page === "days" ? f.days : page === "idle" ? f.idle : f.title}
       </h1>
       {error && (
         <div className="ch-notice" role="alert">
@@ -195,9 +126,20 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
         <div className="ch-form">
           <Secret label={m.password} value={password} onChange={setPassword} showLabel={m.show} hideLabel={m.hide} countLabel={m.chars} onEnter={() => void save()} />
           <Steps progress={progress} m={m} />
-          <button type="button" className="ch-primary" disabled={busy || !password} onClick={() => void save()}>
-            {busy ? a.working : f.next}
-          </button>
+          {primary(f.next, () => void save(), !password)}
+        </div>
+      ) : page === "days" ? (
+        <div className="ch-form">
+          {choices(f.days, DAYS, days, setDays, t.days)}
+          <p className="ch-code-hint">{f.daysHint}</p>
+          <Steps progress={progress} m={m} />
+          {primary(f.done, () => void save())}
+        </div>
+      ) : page === "idle" ? (
+        <div className="ch-form">
+          {choices(f.idle, IDLE_CHOICES, minutes, setMinutes, f.minutes)}
+          <p className="ch-code-hint">{f.idleHint}</p>
+          {primary(f.done, oneTime)}
         </div>
       ) : (
         <div className="ch-form">
@@ -207,36 +149,24 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
           {field("duress", f.duress)}
           <p className="ch-code-hint">{f.duressHint}</p>
           {values.duress && field("duressAgain", f.duressAgain)}
-          {/* The term is chosen once, after the password sign-in: setting the codes again does not renew it. */}
-          {!embedded && <>
-          <span className="ch-code-section">{f.days}</span>
-          <div className="ch-keypad-days" role="radiogroup" aria-label={f.days}>
-            {DAYS.map((d) => (
-              <button key={d} type="button" role="radio" aria-checked={days === d} className="ch-tab" disabled={busy} onClick={() => setDays(d)}>
-                {t.days(d)}
-              </button>
-            ))}
-          </div>
-          <p className="ch-code-hint">{f.daysHint}</p>
-          </>}
           <Steps progress={progress} m={m} />
-          <button type="button" className="ch-primary" disabled={busy} onClick={() => void save()}>
-            {busy ? a.working : f.save}
-          </button>
+          {embedded ? primary(f.save, () => void save()) : primary(f.next, next)}
+          {!embedded && (
+            <button type="button" className="ch-secondary" onClick={skip}>
+              {f.skip}
+            </button>
+          )}
         </div>
+      )}
+      {!busy && !embedded && page !== "codes" && (
+        <button type="button" className="ch-link ch-keypad-link" onClick={back}>
+          {t.back}
+        </button>
       )}
       {!busy && (
         <button type="button" className="ch-link ch-keypad-link" onClick={embedded ? onDone : () => void signOut()}>
           {embedded ? t.back : a.logout}
         </button>
-      )}
-      {password === null && active && (
-        <div className="ch-code-pad">
-          <button type="button" className="ch-link" onClick={() => setActive(null)}>
-            {f.hide}
-          </button>
-          <Pad disabled={busy} onKey={press} />
-        </div>
       )}
     </section>
   );
@@ -247,6 +177,7 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
 export function CodeUnlock() {
   const { a } = useLang();
   const t = a.code;
+  const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(false);
@@ -272,11 +203,16 @@ export function CodeUnlock() {
     },
     [a, t],
   );
-  const onFull = useCallback((code: string) => void send(code), [send]);
+  const type = (next: string) => {
+    prepare();
+    if (next.length < 6) return setValue(next);
+    setValue("");
+    void send(next);
+  };
 
   return (
     <main className="ch-page">
-      <section className="ch-card ch-keypad-card" aria-labelledby="ch-keypad-title">
+      <section className="ch-card ch-keypad-card ch-code-form" aria-labelledby="ch-keypad-title">
         <h1 id="ch-keypad-title" className="ch-keypad-title">
           {busy ? t.checking : t.enter}
         </h1>
@@ -285,13 +221,14 @@ export function CodeUnlock() {
             {error}
           </div>
         )}
-        <Keypad disabled={busy} onFull={onFull} onTyping={prepare} />
+        {/* Drawn anew after a try, so the field has the focus again. */}
+        {!busy && <CodeField label={a.code.title} value={value} disabled={false} autoFocus onChange={type} />}
         {retry && (
           <button type="button" className="ch-secondary" onClick={() => void send(null)}>
             {t.retry}
           </button>
         )}
-        <button type="button" className="ch-link ch-keypad-link" disabled={busy} onClick={forget}>
+        <button type="button" className="ch-link ch-keypad-link" disabled={busy} onClick={() => choosePassword(true)}>
           {t.usePassword}
         </button>
       </section>
