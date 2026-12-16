@@ -21,8 +21,8 @@ vi.mock("../client", () => ({
   },
   logout: async () => {},
   removeDevice: () => removed(),
-  enrollDevice: async (body: Record<string, unknown>) => {
-    enrolled = body;
+  enrollDevice: async (make: () => Promise<Record<string, unknown>>) => {
+    enrolled = await make();
     return { deviceId: "dev1", share: "c2hhcmVzaGFyZXNoYXJlc2hhcmVzaGFyZXNoYXJlc2g", expiresAt: 5_000_000_000_000 };
   },
   resume: async (_session: unknown, key: Uint8Array) => {
