@@ -10,7 +10,7 @@ import { randomBytes } from "../lib/crypto/secrets";
 import { utf8 } from "../lib/crypto/aead";
 import { create } from "zustand";
 import { lockAdmin } from "./adminLock";
-import { enrollDevice, logout, masterKey, onPasswordSignIn, onSignInGone, removeDevice, resume, unlockRequest, type EnrollBy, type OnProgress, type SessionPayload } from "./client";
+import { enrollDevice, logout, masterKey, onPasswordSignIn, onSignedOutByServer, onSignInGone, removeDevice, resume, unlockRequest, type EnrollBy, type OnProgress, type SessionPayload } from "./client";
 import { readStored, writeStored, type Stored } from "./codeStore";
 import { fromB64, toB64 } from "./crypto/b64";
 import { ApiError } from "./net/api";
@@ -57,7 +57,17 @@ export async function load(): Promise<void> {
   if (found !== undefined) adopt(found);
   useCodeLock.setState({ loaded: true });
 }
-channel?.addEventListener("message", () => void load());
+/** When another tab of this browser last began to take the account's one session with this registration. */
+let takenAt = -Infinity;
+const TAKING_MS = 30_000;
+/** Said before the request goes out, so it is here before the server tells this browser's other tabs that they are replaced. */
+function taking(): void {
+  channel?.postMessage("taking");
+}
+channel?.addEventListener("message", (e: MessageEvent) => {
+  if (e.data === "taking") takenAt = Date.now();
+  else void load();
+});
 
 /** The registration is over for this browser. */
 export function forget(): void {
@@ -86,8 +96,18 @@ export async function giveUp(): Promise<void> {
 onSignInGone((userId) => {
   if (reg && reg.userId === userId) forget();
 });
+// Signed out by the server: the password is needed again, as in the app. Another tab of this browser taking the session over is not that.
+onSignedOutByServer((userId) => {
+  if (!reg || oneTime || reg.userId !== userId || Date.now() - takenAt < TAKING_MS) return;
+  const { deviceId } = reg;
+  adopt(null); // at once: the page locks next, and must not ask for the code
+  void drop(deviceId);
+});
 onPasswordSignIn({
-  deviceToKeep: () => reg?.deviceId,
+  deviceToKeep: () => {
+    if (reg) taking();
+    return reg?.deviceId;
+  },
   signedIn: () => choosePassword(true),
 });
 
@@ -210,6 +230,7 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
   const { attemptId, verifier } = pending;
   for (let tries = 0; ; tries++) {
     try {
+      taking();
       prepare();
       if (!work) return { kind: "gone", reason: "ended" };
       const pow = await work.solved;

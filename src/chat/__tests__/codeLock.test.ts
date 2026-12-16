@@ -12,6 +12,7 @@ let answer: () => unknown = () => ({});
 let resumed: Uint8Array | null = null;
 let enrolled: Record<string, unknown> = {};
 let gone: (userId: string) => void = () => {};
+let kicked: (userId: string) => void = () => {};
 let password = { deviceToKeep: (): string | undefined => undefined, signedIn: () => {} };
 const removed = vi.fn(async () => {});
 let disk: { deviceId: string } | null = null;
@@ -27,6 +28,9 @@ vi.mock("../client", () => ({
   masterKey: () => mk.slice(),
   onSignInGone: (f: (userId: string) => void) => {
     gone = f;
+  },
+  onSignedOutByServer: (f: (userId: string) => void) => {
+    kicked = f;
   },
   onPasswordSignIn: (hooks: typeof password) => {
     password = hooks;
@@ -155,6 +159,24 @@ describe("sign-in with a short code", () => {
     expect(disk).toBeNull();
     expect(useCodeLock.getState()).toMatchObject({ stored: false, registered: false });
     expect(password.deviceToKeep()).toBeUndefined();
+  });
+
+  it("is deleted when the server signs this person out, and asks for the password at once", async () => {
+    kicked("somebody-else");
+    expect(useCodeLock.getState().registered).toBe(true);
+    kicked("u1");
+    expect(useCodeLock.getState().registered).toBe(false);
+    await vi.waitFor(() => expect(disk).toBeNull());
+  });
+
+  it("stays when the session was taken over by another tab of this browser", async () => {
+    const other = new BroadcastChannel("chat-code");
+    other.postMessage("taking");
+    await new Promise((r) => setTimeout(r, 100));
+    other.close();
+    kicked("u1");
+    expect(useCodeLock.getState().registered).toBe(true);
+    expect(disk?.deviceId).toBe("dev1");
   });
 
   it("does not delete a newer registration another tab has stored", async () => {

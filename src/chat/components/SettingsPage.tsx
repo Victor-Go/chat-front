@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AtSign, Bell, Globe, LockKeyhole, KeyRound, Trash2, Volume2, Wifi } from "lucide-react";
-import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
+import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, logout, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
 import { getConfig } from "../config";
 import { errorOf } from "../i18nApp";
 import { onEnter } from "../keys";
@@ -165,7 +165,7 @@ function PasswordPage() {
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const bad = checkPassword(next).length > 0 || next !== repeat || !current;
   const submit = async () => {
     if (bad || busy) return;
@@ -173,12 +173,11 @@ function PasswordPage() {
     setMessage(null);
     try {
       await changePassword(current, next, setProgress);
-      setMessage({ ok: true, text: a.passwordChanged });
-      setCurrent("");
-      setNext("");
-      setRepeat("");
+      // The change has ended the code and deleted what this browser kept for it: back to the sign-in, as in the app.
+      await logout();
+      patch({ notice: a.passwordChanged });
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e) });
+      setMessage(e instanceof ApiError && e.code === "unauthorized" ? a.wrongPassword : errorOf(a, e));
     } finally {
       setBusy(false);
       setProgress(null);
@@ -208,7 +207,7 @@ function PasswordPage() {
         ))}
       </Group>
       <Steps progress={progress} m={m} />
-      {message && (message.ok ? <p className="ios-footer ios-ok">{message.text}</p> : <ErrorBanner>{message.text}</ErrorBanner>)}
+      {message && <ErrorBanner>{message}</ErrorBanner>}
       <Group>
         <Row title={busy ? a.working : a.changePassword} center onClick={() => void submit()} disabled={bad || busy} />
       </Group>

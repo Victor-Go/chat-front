@@ -130,6 +130,7 @@ const s = {
   enrollTicket: null as string | null,
   /** Called when this person's registration for a code is over (password changed, account deleted). */
   signInGone: (_userId: string) => {},
+  signedOutByServer: (_userId: string) => {},
   /** What the registration for a code has to say to a sign-in with the password (codeLock.ts). */
   password: { deviceToKeep: (): string | undefined => undefined, signedIn: () => {} },
   /** The call id the server was last told this page is in (null: none), so that starting or leaving a call is reported at once. */
@@ -282,7 +283,7 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
       },
       onFinal: (reason) => {
         if (!mine()) return;
-        // A registration for a code is left as it is: if the server ended it too, it says so when the code is entered.
+        s.signedOutByServer(session.userId);
         lock(s.lockNotice(reason === "replaced" ? "replaced" : "kicked"));
       },
     });
@@ -300,6 +301,10 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
 }
 
 /** For sign-in with a short code (codeLock.ts; the Android app has its own): the master key, and signing in with a session the server opened for a code. */
+/** The server ended this page's live session: a sign-in elsewhere, a forced sign-out. */
+export const onSignedOutByServer = (f: (userId: string) => void): void => {
+  s.signedOutByServer = f;
+};
 export const onSignInGone = (f: (userId: string) => void): void => {
   s.signInGone = f;
 };
