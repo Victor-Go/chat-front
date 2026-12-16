@@ -1,0 +1,247 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Delete } from "lucide-react";
+import { clientInfo } from "../clientInfo";
+import { codeProblem, pairProblem } from "../codes";
+import { DAYS, enroll, forget, prepare, unlock, type Days } from "../codeLock";
+import { enrollTicket, type Progress } from "../client";
+import { errorOf } from "../i18nApp";
+import { patch } from "../store";
+import { useLang } from "../useChat";
+import { Secret } from "./Secret";
+import { Steps } from "./ui";
+
+/** Six dots and a keypad. Digits also come from a hardware keyboard. `onFull` gets the code once, and the field empties. */
+function Keypad({ disabled, onFull, onTyping }: { disabled: boolean; onFull: (code: string) => void; onTyping?: () => void }) {
+  const { a } = useLang();
+  const [value, setValue] = useState("");
+  const typed = useRef("");
+  const press = useCallback(
+    (key: string) => {
+      if (disabled) return;
+      onTyping?.();
+      typed.current = key === "Backspace" ? typed.current.slice(0, -1) : (typed.current + key).slice(0, 6);
+      if (typed.current.length === 6) {
+        const code = typed.current;
+        typed.current = "";
+        onFull(code);
+      }
+      setValue(typed.current);
+    },
+    [disabled, onFull, onTyping],
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key) || e.key === "Backspace") press(e.key);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [press]);
+  return (
+    <div className="ch-keypad">
+      <div className="ch-keypad-dots" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, i) => (
+          <span key={i} className={i < value.length ? "on" : undefined} />
+        ))}
+      </div>
+      <div className="ch-keypad-keys">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "Backspace"].map((k) =>
+          k === "" ? (
+            <span key="gap" />
+          ) : (
+            <button key={k} type="button" disabled={disabled} aria-label={k === "Backspace" ? a.code.erase : k} onClick={() => press(k)}>
+              {k === "Backspace" ? <Delete size={24} aria-hidden="true" /> : k}
+            </button>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+type Step = "password" | "code" | "again" | "duress" | "duressAgain" | "term";
+
+/** Choosing the two codes and the term. Right after a password sign-in the sign-in's ticket is enough; later the password is asked for. */
+export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; embedded?: boolean }) {
+  const { m, a } = useLang();
+  const t = a.code;
+  const [step, setStep] = useState<Step>(() => (enrollTicket() ? "code" : "password"));
+  const [password, setPassword] = useState("");
+  const [useTicket] = useState(() => enrollTicket() !== null);
+  const [code, setCode] = useState("");
+  const [duress, setDuress] = useState<string | null>(null);
+  const [days, setDays] = useState<Days>(7);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const first = useRef("");
+
+  const onFull = useCallback(
+    (entry: string) => {
+      setError(null);
+      if (step === "code") {
+        const p = codeProblem(entry);
+        if (p) return setError(t.problem[p]);
+        first.current = entry;
+        setStep("again");
+      } else if (step === "again") {
+        if (entry !== first.current) {
+          setStep("code");
+          return setError(t.mismatch);
+        }
+        setCode(entry);
+        setStep("duress");
+      } else if (step === "duress") {
+        const p = codeProblem(entry) ?? pairProblem(code, entry);
+        if (p) return setError(t.problem[p]);
+        first.current = entry;
+        setStep("duressAgain");
+      } else if (step === "duressAgain") {
+        if (entry !== first.current) {
+          setStep("duress");
+          return setError(t.mismatch);
+        }
+        setDuress(entry);
+        setStep("term");
+      }
+    },
+    [step, code, t],
+  );
+
+  const finish = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await enroll(code, duress, days, useTicket ? undefined : password, setProgress);
+      onDone();
+    } catch (e) {
+      // A wrong password, or a ticket that has run out: back to the start with the reason.
+      setError(errorOf(a, e));
+      if (!useTicket) {
+        setPassword("");
+        setStep("password");
+      }
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+  const next = () => {
+    if (password === "") return;
+    setError(null);
+    setStep("code");
+  };
+
+  const title = { password: t.password, code: t.choose, again: t.again, duress: t.chooseDuress, duressAgain: t.again, term: t.term }[step];
+  const body = (
+    <section className="ch-card" aria-labelledby="ch-keypad-title">
+      <h1 id="ch-keypad-title" className="ch-keypad-title">
+        {title}
+      </h1>
+      {error && (
+        <div className="ch-notice" role="alert">
+          {error}
+        </div>
+      )}
+      {step === "password" ? (
+        <div className="ch-form">
+          <Secret label={m.password} value={password} onChange={setPassword} showLabel={m.show} hideLabel={m.hide} countLabel={m.chars} onEnter={next} />
+          <button type="button" className="ch-primary" onClick={next}>
+            {t.next}
+          </button>
+        </div>
+      ) : step === "term" ? (
+        <div className="ch-form">
+          <div className="ch-keypad-days" role="radiogroup" aria-label={t.term}>
+            {DAYS.map((d) => (
+              <button key={d} type="button" role="radio" aria-checked={days === d} className="ch-tab" disabled={busy} onClick={() => setDays(d)}>
+                {t.days(d)}
+              </button>
+            ))}
+          </div>
+          <Steps progress={progress} m={m} />
+          <button type="button" className="ch-primary" disabled={busy} onClick={() => void finish()}>
+            {busy ? a.working : t.done}
+          </button>
+        </div>
+      ) : (
+        <Keypad key={step} disabled={false} onFull={onFull} />
+      )}
+      {step === "duress" && (
+        <button
+          type="button"
+          className="ch-link ch-keypad-link"
+          onClick={() => {
+            setDuress(null);
+            setError(null);
+            setStep("term");
+          }}
+        >
+          {t.noDuress}
+        </button>
+      )}
+      {!busy && (
+        <button type="button" className="ch-link ch-keypad-link" onClick={onDone}>
+          {embedded ? t.back : t.skip}
+        </button>
+      )}
+    </section>
+  );
+  return embedded ? body : <main className="ch-page">{body}</main>;
+}
+
+/** The locked page: the code opens it again, or the person signs in with the password. */
+export function CodeUnlock() {
+  const { a } = useLang();
+  const t = a.code;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(false);
+
+  const send = useCallback(
+    async (code: string | null) => {
+      setBusy(true);
+      setError(null);
+      setRetry(false);
+      const r = await unlock(code, clientInfo());
+      if (r.kind === "ok") return;
+      if (r.kind === "gone") {
+        // The duress code is answered like a forced sign-out.
+        patch({ notice: { attempts: t.attempts, expired: t.expired, ended: t.ended, duress: a.lockedKicked }[r.reason] });
+        return;
+      }
+      if (r.kind === "wrong") setError(t.wrong(r.attemptsLeft));
+      else {
+        setError(errorOf(a, r.error));
+        setRetry(true);
+      }
+      setBusy(false);
+    },
+    [a, t],
+  );
+  const onFull = useCallback((code: string) => void send(code), [send]);
+
+  return (
+    <main className="ch-page">
+      <section className="ch-card" aria-labelledby="ch-keypad-title">
+        <h1 id="ch-keypad-title" className="ch-keypad-title">
+          {busy ? t.checking : t.enter}
+        </h1>
+        {error && (
+          <div className="ch-notice" role="alert">
+            {error}
+          </div>
+        )}
+        <Keypad disabled={busy} onFull={onFull} onTyping={prepare} />
+        {retry && (
+          <button type="button" className="ch-secondary" onClick={() => void send(null)}>
+            {t.retry}
+          </button>
+        )}
+        <button type="button" className="ch-link ch-keypad-link" disabled={busy} onClick={forget}>
+          {t.usePassword}
+        </button>
+      </section>
+    </main>
+  );
+}

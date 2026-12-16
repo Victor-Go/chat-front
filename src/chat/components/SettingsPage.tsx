@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { AtSign, Bell, Clock, Globe, KeyRound, Trash2, Volume2, Wifi } from "lucide-react";
+import { AtSign, Bell, Globe, LockKeyhole, KeyRound, Trash2, Volume2, Wifi } from "lucide-react";
 import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
 import { getConfig } from "../config";
 import { errorOf } from "../i18nApp";
 import { onEnter } from "../keys";
 import { checkHealth, type HealthState } from "../net/health";
 import { PATH, SETTINGS_DETAILS, go, useLocation } from "../route";
-import { IDLE_CHOICES, patch, useChat } from "../store";
+import { useChat } from "../store";
+import { remove as removeCode, useCodeLock } from "../codeLock";
+import { CodeSetup } from "./CodeLock";
 import { useLang } from "../useChat";
 import { badPasswordChars, checkHandle, checkPassword } from "../validation";
 import { HandleField } from "./HandleField";
@@ -31,15 +33,24 @@ function LanguagePage() {
   );
 }
 
-function IdlePage() {
+function CodePage() {
   const { a } = useLang();
-  const idle = useChat((s) => s.idleMinutes);
+  const { registered, expiresAt } = useCodeLock();
+  const [setting, setSetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (setting) return <CodeSetup embedded onDone={() => setSetting(false)} />;
+  const off = () => {
+    setError(null);
+    removeCode().catch((e) => setError(errorOf(a, e)));
+  };
   return (
-    <Group footer={a.idleNote}>
-      {IDLE_CHOICES.map((n) => (
-        <CheckRow key={n} title={a.idleOption(n)} checked={idle === n} onClick={() => patch({ idleMinutes: n })} />
-      ))}
-    </Group>
+    <>
+      {error && <ErrorBanner>{error}</ErrorBanner>}
+      <Group footer={registered ? a.code.until(new Date(expiresAt).toLocaleString()) : undefined}>
+        <Row title={registered ? a.code.change : a.code.set} onClick={() => setSetting(true)} />
+        {registered && <Row title={a.code.off} destructive onClick={off} />}
+      </Group>
+    </>
   );
 }
 
@@ -243,7 +254,7 @@ function DeletePage() {
 export function SettingsFlow() {
   const { lang, a } = useLang();
   const me = useChat((s) => s.me)!;
-  const idle = useChat((s) => s.idleMinutes);
+  const registered = useCodeLock((s) => s.registered);
   const sound = useChat((s) => s.sound);
   const { path } = useLocation();
   const detail = DETAILS.find((d) => path === PATH.settingsDetail(d)) ?? null;
@@ -253,7 +264,7 @@ export function SettingsFlow() {
   if (detail) {
     const titles: Record<Detail, string> = {
       language: a.language,
-      idle: a.idleLogout,
+      code: a.code.title,
       notifications: a.notifications,
       handle: a.handleSection,
       password: a.passwordSection,
@@ -263,7 +274,7 @@ export function SettingsFlow() {
     return (
       <Page title={titles[detail]} onBack={() => go(PATH.settings)} backLabel={a.settingsTitle}>
         {detail === "language" && <LanguagePage />}
-        {detail === "idle" && <IdlePage />}
+        {detail === "code" && <CodePage />}
         {detail === "notifications" && <NotificationsPage />}
         {detail === "handle" && <HandlePage />}
         {detail === "password" && <PasswordPage />}
@@ -277,7 +288,7 @@ export function SettingsFlow() {
     <Page title={a.settingsTitle} onBack={() => go(PATH.me)} backLabel={a.tabMe}>
       <Group>
         <Row icon={<Icon color="#007aff"><Globe size={18} /></Icon>} title={a.language} value={lang === "zh" ? "中文" : "English"} chevron onClick={() => setDetail("language")} />
-        <Row icon={<Icon color="#ff9500"><Clock size={18} /></Icon>} title={a.idleLogout} value={a.idleOption(idle)} chevron onClick={() => setDetail("idle")} />
+        <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => setDetail("code")} />
       </Group>
       <Group footer={a.soundHint}>
         <SwitchRow icon={<Icon color="#ff2d55"><Volume2 size={18} /></Icon>} title={a.soundLabel} checked={sound} onChange={(v) => setSoundEnabled(v)} />

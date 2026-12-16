@@ -4,7 +4,7 @@ import { estimateBits } from "../../lib/crypto/strength";
 import { Cancelled, cancelWorkNow as cancelWork, login, register, type Progress } from "../client";
 import { errorOf } from "../i18nApp";
 import { ApiError } from "../net/api";
-import { IDLE_CHOICES, patch, useChat } from "../store";
+import { patch, useChat } from "../store";
 import { useHealth, useLang } from "../useChat";
 import { badPasswordChars, checkHandle, checkPassword, normalizePassword, sanitizeInvite, strengthOf, type PasswordProblem } from "../validation";
 import { HandleField } from "./HandleField";
@@ -22,7 +22,6 @@ export function AccountPage() {
   const { m, a, toggle } = useLang();
   const { state, connectivity, recheck } = useHealth();
   const lockNotice = useChat((s) => s.notice);
-  const idleMinutes = useChat((s) => s.idleMinutes);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [mode, setMode] = useState<Mode>("in");
   const [handle, setHandle] = useState("");
@@ -215,17 +214,7 @@ export function AccountPage() {
             </>
           )}
 
-          <div className="ch-field">
-            <label htmlFor="ch-idle">{a.idleLogout}</label>
-            <select id="ch-idle" className="ch-input" value={idleMinutes} onChange={(e) => patch({ idleMinutes: Number(e.target.value) })} onKeyDown={onEnter(enter)}>
-              {IDLE_CHOICES.map((n) => (
-                <option key={n} value={n}>
-                  {a.idleOption(n)}
-                </option>
-              ))}
-            </select>
-            <div className="ch-hint">{a.refreshSignsOut}</div>
-          </div>
+          <div className="ch-hint">{a.refreshSignsOut}</div>
 
           {(notice ?? lockNotice) && (
             <div className="ch-notice" role="alert">
