@@ -25,6 +25,13 @@ describe("the locked page", () => {
     expect(unlock.mock.calls[0][0]).toBe("482915");
   });
 
+  it("keeps all six circles filled while the code is checked", async () => {
+    unlock.mockReturnValue(new Promise(() => {}));
+    for (const key of "482915") fireEvent.keyDown(window, { key });
+    await waitFor(() => expect(unlock).toHaveBeenCalledTimes(1));
+    expect(document.querySelectorAll(".ch-code-dots i.on")).toHaveLength(6);
+  });
+
   it("takes the digits of a keyboard", async () => {
     for (const key of "482915") fireEvent.keyDown(window, { key });
     await waitFor(() => expect(unlock).toHaveBeenCalledTimes(1));

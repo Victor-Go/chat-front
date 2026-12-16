@@ -105,7 +105,7 @@ function Keypad({ busy, paused, onFull, onTyping }: { busy: boolean; paused: boo
           for (const d of e.target.value.replace(/[^0-9]/g, "")) press(d);
         }}
       />
-      <Dots count={value.length} />
+      <Dots count={busy ? 6 : value.length} />
       <div className="ch-keypad-keys">
         {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "Backspace"].map((k) =>
           k === "" ? (
