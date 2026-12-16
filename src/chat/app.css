@@ -1950,7 +1950,7 @@ section > .ch-primary {
 .ch-keypad-title { text-align: center; font-size: 1.15rem; margin: 0; }
 .ch-keypad-link { display: block; margin: 14px auto 0; }
 .ch-keypad-days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.ch-keypad-days button[aria-checked="true"] { background: var(--ch-accent); border-color: var(--ch-accent); color: #fff; }
+.ch-keypad-days button[aria-checked="true"] { background: var(--ch-accent); border-color: var(--ch-accent); color: var(--ch-accent-fg); }
 .ch-card.ch-keypad-card { background: transparent; border: none; }
 .ch-code-form { display: flex; flex-direction: column; gap: 12px; }
 .ch-code-hint { margin: 0; font-size: 0.85rem; opacity: 0.65; }
