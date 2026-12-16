@@ -250,8 +250,8 @@ export interface ChatState {
   /** A message that just arrived in another chat than the open one, shown for a few seconds over the open one. */
   popup: { conv: string; msg: Msg } | null;
   socket: SocketState;
-  /** Idle logout in minutes; always starts at the default and is never saved. */
-  idleMinutes: number;
+  /** A password sign-in has just gone through: the page offers to set a short code. */
+  offerCode: boolean;
   notice: string | null;
   retentionDays: number;
   groupMax: number;
@@ -319,8 +319,8 @@ export function totalUnread(s: Pick<ChatState, "unread" | "contacts" | "groups" 
   return n;
 }
 
-export const DEFAULT_IDLE_MINUTES = 10;
-export const IDLE_CHOICES = [5, 10, 30, 60];
+/** Minutes without activity after which the page locks (with a short code set) or signs out. */
+export const IDLE_MINUTES = 5;
 
 export const initialState: ChatState = {
   phase: "out",
@@ -344,7 +344,7 @@ export const initialState: ChatState = {
   activeConv: null,
   popup: null,
   socket: "idle",
-  idleMinutes: DEFAULT_IDLE_MINUTES,
+  offerCode: false,
   notice: null,
   retentionDays: 30,
   groupMax: GROUP_MAX,

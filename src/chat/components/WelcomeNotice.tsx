@@ -1,4 +1,4 @@
-import { useChat } from "../store";
+import { IDLE_MINUTES, useChat } from "../store";
 import { useLang } from "../useChat";
 import { Modal } from "./ui";
 
@@ -6,14 +6,13 @@ import { Modal } from "./ui";
 export function WelcomeNotice() {
   const { a } = useLang();
   const open = useChat((s) => s.welcome);
-  const minutes = useChat((s) => s.idleMinutes);
   if (!open) return null;
   const close = () => useChat.setState({ welcome: false });
   return (
     <Modal title={a.welcomeTitle} onClose={close} closeLabel={a.close}>
       <ul className="ch-notes">
         <li>{a.welcomeOnce}</li>
-        <li>{a.welcomeIdle(minutes)}</li>
+        <li>{a.welcomeIdle(IDLE_MINUTES)}</li>
         <li>{a.welcomeIme}</li>
       </ul>
       <button type="button" className="ch-primary" onClick={close}>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Settings as SettingsIcon, Star } from "lucide-react";
-import { addNote, editNote, logout, refreshUsage, removeFavorite } from "../client";
+import { addNote, editNote, refreshUsage, removeFavorite } from "../client";
+import { signOut } from "../codeLock";
 import { errorOf } from "../i18nApp";
 import { NOTE_MAX } from "../validation";
 import { formatBytes, formatClock, formatDay } from "../format";
@@ -173,7 +174,7 @@ export function MePage() {
         <Row icon={<Icon color="#8e8e93"><SettingsIcon size={18} /></Icon>} title={a.tabSettings} chevron onClick={() => go(PATH.settings)} />
       </Group>
       <Group>
-        <Row title={a.logout} center destructive onClick={() => logout()} />
+        <Row title={a.logout} center destructive onClick={() => void signOut()} />
       </Group>
     </Page>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callInProgress, lock, touch } from "./client";
-import { useChat } from "./store";
+import { useCodeLock } from "./codeLock";
+import { IDLE_MINUTES, useChat } from "./store";
 
 /** Anything the user does with the page counts, including swiping. A mouse only counts when it really moves (see MOVE_*). */
 // Not "scroll": the chat scrolls itself to a new message, and that must not look like the person. A scroll by the person comes
@@ -12,12 +13,11 @@ const MOVE_PX = 10;
 const MOVE_MS = 1000;
 
 /**
- * Signs out after `idleMinutes` without activity. The last-activity time is a plain number in memory, so a
+ * After IDLE_MINUTES without activity the page locks when a short code is set, and signs out otherwise. The last-activity time is a plain number in memory, so a
  * phone that was in the background is judged by the clock when the page comes back, not by a timer that
  * the OS may have frozen. Nothing is stored.
  */
 export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) => string): { warning: boolean } {
-  const idleMinutes = useChat((s) => s.idleMinutes);
   const [warning, setWarning] = useState(false);
   useEffect(() => {
     if (!enabled) {
@@ -25,12 +25,15 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
       return;
     }
     let last = Date.now();
-    const limit = idleMinutes * 60_000;
+    const limit = IDLE_MINUTES * 60_000;
     const check = () => {
       // A voice call is activity: the person is talking, not idle, and signing them out would cut the call.
       if (callInProgress()) last = Date.now();
       const idle = Date.now() - last;
-      if (idle >= limit) lock(idleNotice(idleMinutes));
+      // The term of the password sign-in is over, however busy the page is: the code screen comes up and the server answers there.
+      const term = useCodeLock.getState();
+      if (term.registered && !callInProgress() && Date.now() + useChat.getState().clockSkew >= term.expiresAt) return lock(null);
+      if (idle >= limit) lock(term.registered ? null : idleNotice(IDLE_MINUTES));
       else setWarning(limit - idle <= WARN_MS);
     };
     const onActivity = () => {
@@ -69,7 +72,7 @@ export function useIdleLogout(enabled: boolean, idleNotice: (minutes: number) =>
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("pageshow", check);
     };
-  }, [enabled, idleMinutes, idleNotice]);
+  }, [enabled, idleNotice]);
   return { warning };
 }
 

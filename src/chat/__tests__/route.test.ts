@@ -32,7 +32,7 @@ describe("chat routes", () => {
     expect(sectionOf(PATH.home)).toBe("contacts");
     expect(sectionOf(PATH.conversation)).toBe("contacts");
     expect(sectionOf(PATH.favourites)).toBe("me");
-    expect(sectionOf(PATH.settingsDetail("idle"))).toBe("me");
+    expect(sectionOf(PATH.settingsDetail("code"))).toBe("me");
     expect(sectionOf(PATH.managementPage("users"))).toBe("manage");
   });
 });

@@ -11,6 +11,8 @@ import { Api } from "./net/api";
 import { armSound } from "./sound";
 import { CallOverlay } from "./components/CallOverlay";
 import { WelcomeNotice } from "./components/WelcomeNotice";
+import { CodeSetup, CodeUnlock } from "./components/CodeLock";
+import { forget as forgetCode, useCodeLock } from "./codeLock";
 import { CHAT_PATHS, PATH, isChatPath, sectionOf, showPath, startPath, useLocation } from "./route";
 import { totalUnread, useChat } from "./store";
 import { useLang } from "./useChat";
@@ -31,6 +33,13 @@ export function App() {
     return bases.length ? new Api(bases) : null;
   }, []);
   const ready = phase === "ready";
+  const registered = useCodeLock((s) => s.registered);
+  const offerCode = useChat((s) => s.offerCode);
+  // A registration for a short code lives no longer than the page does.
+  useEffect(() => {
+    window.addEventListener("pagehide", forgetCode);
+    return () => window.removeEventListener("pagehide", forgetCode);
+  }, []);
 
   // Browsers allow sound only after the user has touched the page, and phones count only a finished tap. Every tap, click and
   // key press (re)unlocks the chime, so it also recovers after the browser put the audio to sleep.
@@ -92,9 +101,9 @@ export function App() {
 
   return (
     <>
-      {ready ? <Shell /> : <AccountPage />}
+      {ready ? offerCode ? <CodeSetup onDone={() => useChat.setState({ offerCode: false })} /> : <Shell /> : registered ? <CodeUnlock /> : <AccountPage />}
       {ready && <CallOverlay />}
-      {ready && <WelcomeNotice />}
+      {ready && !offerCode && <WelcomeNotice />}
       {ready && warning && (
         <div className="ch-toast" role="alert">
           {a.idleWarning}
