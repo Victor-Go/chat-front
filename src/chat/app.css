@@ -665,8 +665,8 @@ textarea:disabled {
 }
 
 .ch-msg.ch-mine {
-  background: var(--ch-accent);
-  color: var(--ch-accent-fg);
+  background: var(--ch-mine);
+  color: var(--ch-mine-fg);
   border-radius: 14px 14px 4px 14px;
 }
 
@@ -687,9 +687,8 @@ textarea:disabled {
 }
 
 .ch-msg.ch-mine .ch-quote {
-  background: #2f73c4;
-  background: color-mix(in srgb, var(--ch-accent) 78%, #0b2a52);
-  border-left-color: rgba(255, 255, 255, 0.75);
+  background: color-mix(in srgb, var(--ch-mine) 88%, #0b2a52);
+  border-left-color: var(--ch-mine-accent);
 }
 
 .ch-text strong {
@@ -1418,8 +1417,8 @@ section > .ch-primary {
 }
 
 .ch-mine .ch-voice-btn {
-  background: var(--ch-accent-fg);
-  color: var(--ch-accent);
+  background: var(--ch-mine-accent);
+  color: var(--ch-mine);
 }
 
 .ch-voice-btn:disabled {
