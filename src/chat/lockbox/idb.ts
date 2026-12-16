@@ -39,8 +39,11 @@ async function run<T>(mode: IDBTransactionMode, act: (t: IDBObjectStore, done: (
   }
 }
 
-const range = (prefix: string) => IDBKeyRange.bound(prefix, prefix + "￿");
+const range = (prefix: string) => IDBKeyRange.bound(prefix, prefix + "\uffff");
 const bytesOf = (v: unknown): Uint8Array | null => (v instanceof Uint8Array ? v : v instanceof ArrayBuffer ? new Uint8Array(v) : null);
+
+/** Whether this browser can keep local data: it needs the database, and the locks that keep two tabs out of each other's way. */
+export const canKeep = (): boolean => typeof indexedDB !== "undefined" && typeof navigator !== "undefined" && typeof navigator.locks?.request === "function";
 
 export const idbStore: Store = {
   get: (key) =>
