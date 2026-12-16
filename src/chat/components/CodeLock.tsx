@@ -8,6 +8,7 @@ import { errorOf } from "../i18nApp";
 import { patch } from "../store";
 import { useLang } from "../useChat";
 import { Secret } from "./Secret";
+import { NO_AUTOFILL } from "./noAutofill";
 import { Steps } from "./ui";
 
 /** Six dots and a keypad. Digits also come from a hardware keyboard. `onFull` gets the code once, and the field empties. */
@@ -15,6 +16,25 @@ function Keypad({ disabled, onFull, onTyping }: { disabled: boolean; onFull: (co
   const { a } = useLang();
   const [value, setValue] = useState("");
   const typed = useRef("");
+  // What the keyboard types into. Keys that go to the page itself are taken by browser extensions (digits are commands in some) and by
+  // input methods; in a password field neither happens. It shows nothing and opens no on-screen keyboard.
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const take = () => {
+      const at = document.activeElement;
+      if (!at || at === document.body) field.current?.focus({ preventScroll: true });
+    };
+    const later = () => window.setTimeout(take);
+    take();
+    window.addEventListener("focus", take);
+    document.addEventListener("focusout", later);
+    document.addEventListener("pointerup", later);
+    return () => {
+      window.removeEventListener("focus", take);
+      document.removeEventListener("focusout", later);
+      document.removeEventListener("pointerup", later);
+    };
+  }, []);
   const press = useCallback(
     (key: string) => {
       if (disabled) return;
@@ -34,13 +54,28 @@ function Keypad({ disabled, onFull, onTyping }: { disabled: boolean; onFull: (co
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       // With an input method switched on the key may arrive as "Process"; which key it was is still in `code`.
       const key = e.key === "Process" || e.key === "Unidentified" ? (/^(?:Digit|Numpad)([0-9])$/.exec(e.code)?.[1] ?? (e.code === "Backspace" ? "Backspace" : "")) : e.key;
-      if (/^[0-9]$/.test(key) || key === "Backspace") press(key);
+      if (!/^[0-9]$/.test(key) && key !== "Backspace") return;
+      e.preventDefault();
+      press(key);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [press]);
   return (
     <div className="ch-keypad">
+      <input
+        ref={field}
+        {...NO_AUTOFILL}
+        className="ch-keypad-field"
+        type="password"
+        inputMode="none"
+        aria-label={a.code.enter}
+        value=""
+        onChange={(e) => {
+          // Digits that arrived with no key event of their own.
+          for (const d of e.target.value.replace(/[^0-9]/g, "")) press(d);
+        }}
+      />
       <div className="ch-keypad-dots" aria-hidden="true">
         {Array.from({ length: 6 }, (_, i) => (
           <span key={i} className={i < value.length ? "on" : undefined} />
