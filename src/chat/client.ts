@@ -24,6 +24,7 @@ import { playChime, startRinging, startRingback, stopRinging, stopRingback } fro
 import { stripControls } from "./text";
 import { canonicalHandle, cleanNick, NOTE_MAX } from "./validation";
 import { compressImage, sniffFormat } from "./image";
+import { Keeper, type ChatRow, type Kept, type KeptMessage, type Plan, type VaultRow } from "./lockbox/keeper";
 import { fitsServer } from "./voice";
 import { canDelete, deletionOff, moderatesGroup, planDeleteBatches } from "./selection";
 import { playVoice, stopVoice, stopVoiceIf } from "./voicePlayer";
@@ -139,6 +140,14 @@ const s = {
   callTitle: (_handle: string) => "",
   lockNotice: (_why: LockWhy) => "",
   unreachable: () => {},
+  /** The local data of a sign-in that is continued with a code (lockbox/); null for every other session. */
+  keep: null as Keeper | null,
+  /** True while an unlock shows lists that have not changed since they were kept. */
+  fromKept: false,
+  /** Per chat: the read of it that is under way. */
+  syncing: new Map<string, Promise<boolean>>(),
+  /** Per message id: what went out, kept until the server has given it a number. */
+  outgoing: new Map<string, Pick<KeptMessage, "conv" | "epoch" | "gen" | "ct">>(),
 };
 
 /**
@@ -251,9 +260,11 @@ export async function login(handle: string, password: string, onProgress: OnProg
   }
 }
 
-async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Array | null, onProgress: OnProgress): Promise<void> {
+async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Array | null, onProgress: OnProgress, kept?: Kept): Promise<void> {
   const a = api();
   a.token = session.sessionToken;
+  s.keep?.lock();
+  s.keep = kept ? newKeeper(kept) : null;
   s.mk = mk;
   s.wrappedMK = session.wrappedMK;
   patch({ phase: "busy", me: { userId: session.userId, handle: session.handle, ...(session.alias ? { alias: session.alias } : {}), role: session.role, publicKey: session.publicKey }, notice: null });
@@ -262,9 +273,12 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
     if (typeof session.serverTime === "number") patch({ clockSkew: session.serverTime - Date.now() });
     if (session.config) applyConfig(session.config);
     else await refreshMe();
-    await refreshEpochs();
+    const keep = s.keep;
+    const plan = keep ? await keep.plan() : null;
+    if (!(kept?.info.epochs && applyEpochs(kept.info.epochs))) await refreshEpochs();
     if (seed) await putRecord("identity", { seed: toB64(seed) });
-    await loadVault();
+    if (keep && plan) await loadKeptVault(keep, plan);
+    else await loadVault();
     if (!s.seed) throw new ApiError(0, "internal");
     if (publicKeyOf(s.seed) !== session.publicKey) throw new ApiError(0, "internal");
     // A socket of an earlier sign-in that is still winding down must not touch this one: no state, no frames, and above all no "kicked" lock.
@@ -274,7 +288,7 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
       urls: s.wsUrls.length ? s.wsUrls : [a.base.replace(/^http/, "ws") + "/ws"],
       startIndex: getPreferredWs,
       onRoundFailed: () => s.unreachable(),
-      getTicket: async () => (await a.post<{ ticket: string }>("/auth/ws-ticket")).ticket,
+      getTicket: () => ticket(a),
       onFrame: (f) => mine() && void onFrame(f),
       onState: (socket) => {
         if (!mine()) return;
@@ -295,9 +309,12 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
       },
     });
     s.ws = sock;
-    await Promise.all([refreshContacts(true), refreshGroups(true), refreshAdmins(true).catch(() => {})]);
-    await refreshUsage(true);
-    await loadUnread().catch(() => {});
+    if (keep && plan) await settleKept(keep, plan);
+    else {
+      await Promise.all([refreshContacts(true), refreshGroups(true), refreshAdmins(true).catch(() => {})]);
+      await refreshUsage(true);
+      await loadUnread().catch(() => {});
+    }
     s.ws.start();
     unlockedNow(); // the server opens the management lock at sign-in too
     patch({ phase: "ready" });
@@ -305,6 +322,194 @@ async function establish(session: SessionPayload, mk: Uint8Array, seed: Uint8Arr
     lock(null);
     throw e;
   }
+}
+
+async function ticket(a: Api): Promise<string> {
+  const keep = s.keep;
+  const commit = keep?.commitBody();
+  const r = await a.post<{ ticket: string; lockbox?: { n?: unknown } }>("/auth/ws-ticket", commit ? { lockbox: commit } : {});
+  if (keep && typeof r.lockbox?.n === "number") void keep.committed(r.lockbox.n).catch(() => {});
+  return r.ticket;
+}
+
+// ---------- local data (lockbox/): what a sign-in with a code keeps between unlocks ----------
+
+const newKeeper = (kept: Kept): Keeper =>
+  new Keeper(kept, { now: () => Date.now() + useChat.getState().clockSkew, retentionMs: () => useChat.getState().retentionDays * 86_400_000 });
+
+/** For a host whose session outlived a lock of the screen (the app during a call): the data it has just opened again. */
+export function attachLocalData(kept: Kept): void {
+  s.keep?.lock();
+  s.keep = newKeeper(kept);
+  if (s.api?.token) void ticket(s.api).catch(() => {}); // only to confirm the share: the live connection is up already
+}
+/** For a host that hides the chats without ending the session: the keys of the local data go now. */
+export function closeLocalData(): void {
+  s.keep?.lock();
+  s.keep = null;
+}
+
+/** One of the lists a sign-in reads: from the local data when an unlock found it unchanged, otherwise from the server, and kept. */
+async function readList<T>(path: string, query = ""): Promise<T> {
+  const keep = s.keep;
+  if (keep && s.fromKept) {
+    const kept = await keep.readList<T>(path);
+    if (kept) return kept;
+  }
+  const r = await api().get<T>(path + query);
+  keep?.keepList(path, r);
+  return r;
+}
+
+async function loadKeptVault(keep: Keeper, plan: Plan): Promise<void> {
+  const read = async (since: number) => {
+    const r = await api().get<{ records: VaultRow[]; seq: number }>(`/vault?since=${since}`);
+    await keep.applyVault(r.records, r.seq);
+    return r.records;
+  };
+  if (plan.storageSince !== null) await read(plan.storageSince).then((records) => (plan.full ? openVault(records) : undefined));
+  if (plan.full) return;
+  await openVault(await keep.vault());
+  if (!s.seed && plan.storageSince !== 0) await openVault(await read(0));
+}
+
+/** How many chats an unlock reads one by one for their unread counts before it asks the server for all the counts at once. */
+const UNLOCK_CHAT_READS = 5;
+
+/** The rest of an unlock: the lists, the unread counts, and which chats can be shown from what is kept. */
+async function settleKept(keep: Keeper, plan: Plan): Promise<void> {
+  s.fromKept = !plan.people;
+  try {
+    await Promise.all([refreshContacts(true), refreshGroups(true), refreshAdmins(true).catch(() => {})]);
+    const usage = plan.full ? null : await keep.readList<NonNullable<ChatState["usage"]>>("/usage");
+    if (usage) patch({ usage });
+    else await refreshUsage(true);
+  } finally {
+    s.fromKept = false;
+  }
+  let rows = plan.rows;
+  let counted = false;
+  if (!rows || plan.full) {
+    const r = await api().get<{ conversations: { conv: string; kind?: string; lastSeq: number; myRead: number; peerRead: number; unread?: number }[] }>("/conversations");
+    counted = true;
+    const official = r.conversations.find((c) => c.kind === "official")?.conv;
+    patch({ ...(official ? { official } : {}), unread: Object.fromEntries(r.conversations.map((c) => [c.conv, c.unread ?? 0])) });
+    rows ??= r.conversations.map((c): ChatRow => [c.conv, c.lastSeq, -1, c.myRead, c.peerRead]);
+  }
+  const official = rows.find((r) => r[0].startsWith("official:"))?.[0];
+  if (official) patch({ official });
+  const reads = { ...useChat.getState().reads };
+  const behind: ChatRow[] = [];
+  for (const row of rows) {
+    const [conv, last, rev, , peer] = row;
+    if (peer > 0) reads[conv] = Math.max(reads[conv] ?? 0, peer);
+    const meta = await keep.chat(conv);
+    if (meta && meta.last === last && meta.rev === rev) keep.markCurrent(conv);
+    else behind.push(row);
+  }
+  patch({ reads });
+  if (!counted) {
+    const unread: Record<string, number> = {};
+    const waiting = behind.filter(([, last, , mine]) => last > mine);
+    if (waiting.length > UNLOCK_CHAT_READS) await loadUnread().catch(() => {});
+    else {
+      const ok = await Promise.all(waiting.map(([conv]) => syncChat(keep, conv)));
+      if (ok.includes(false)) await loadUnread().catch(() => {});
+      else {
+        for (const [conv, last, , mine] of rows) unread[conv] = last > mine ? await keep.unread(conv, mine, me().userId) : 0;
+        patch({ unread: { ...useChat.getState().unread, ...unread } });
+      }
+    }
+  }
+  await keep.settle(plan.rows).catch(() => {});
+}
+
+/** Brings what is kept of one chat up to what the server has. False when that was not possible; the caller reads the chat the ordinary way. */
+function syncChat(keep: Keeper, conv: string): Promise<boolean> {
+  const under = s.syncing.get(conv);
+  if (under) return under;
+  const work = (async () => {
+    const path = `/messages?conv=${encodeURIComponent(conv)}&limit=${CACHE_MAX}`;
+    for (let round = 0; round < 3; round++) {
+      const missed = keep.missedCount(conv);
+      let meta = await keep.chat(conv);
+      for (let pages = 0; meta && pages < 10; pages++) {
+        const r: HistoryPage = await api().get(`${path}&afterSeq=${meta.last}&sinceRev=${meta.rev}`);
+        const official = conv.startsWith("official:");
+        if (r.reset || !Array.isArray(r.changed) || typeof r.rev !== "number" || (official && r.changed.length > 0)) {
+          meta = null;
+          break;
+        }
+        if (r.changed.length > 0) forgetKept(conv, r.changed);
+        const top = r.hasMore && r.messages.length > 0 ? r.messages[r.messages.length - 1].seq : r.lastSeq;
+        await keep.append(conv, r.messages.map((w) => ({ ...w, conv })), top, r.rev);
+        if (!r.hasMore) break;
+        meta = pages === 9 ? null : await keep.chat(conv);
+      }
+      if (!meta) {
+        const r = await api().get<HistoryPage>(path);
+        await keep.replaceChat(conv, r.messages.map((w) => ({ ...w, conv })), r.lastSeq, r.rev ?? 0, r.hasMore);
+      }
+      if (s.keep !== keep) return false;
+      if (keep.missedCount(conv) === missed) {
+        keep.markCurrent(conv);
+        return true;
+      }
+    }
+    return false;
+  })()
+    .catch(() => false)
+    .finally(() => s.syncing.delete(conv));
+  s.syncing.set(conv, work);
+  return work;
+}
+
+/**
+ * A chat shown from the local data is compared with the server once the live connection is up: a message that arrived between the unlock's
+ * answer and that connection was pushed to nobody. It is shown at once and read again only if the comparison found something.
+ */
+function verifyChat(keep: Keeper, conv: string): void {
+  if (keep.isVerified(conv) || useChat.getState().socket !== "open") return;
+  keep.markVerified(conv);
+  void (async () => {
+    const before = await keep.chat(conv);
+    if (!(await syncChat(keep, conv))) return;
+    const after = await keep.chat(conv);
+    if (s.keep === keep && useChat.getState().activeConv === conv && (before?.last !== after?.last || before?.rev !== after?.rev)) await loadHistory(conv);
+  })().catch(() => {});
+}
+
+/** Messages that are deleted: the kept copies become markers, and the kept bytes of their pictures and recordings go. */
+function forgetKept(conv: string, seqs: readonly number[]): void {
+  const keep = s.keep;
+  if (!keep) return;
+  void keep
+    .deleted(conv, seqs)
+    .then(async (was) => {
+      const ids: string[] = [];
+      for (const w of was) {
+        if (typeof w.kind === "string") continue;
+        const key = keyFor(conv, w.gen);
+        if (!key) continue;
+        try {
+          const p = await decryptMessage(key, epochs(), w.ct, { conv, senderId: w.senderId, clientMsgId: w.clientMsgId, gen: w.gen });
+          const id = p.k === "voice" ? p.voice.id : p.k === "image" ? p.image.id : "";
+          if (id) ids.push(...blobIds(id));
+        } catch {
+          /* it does not open: its bytes go when room is needed */
+        }
+      }
+      if (ids.length > 0) keep.dropBlobs(conv, ids);
+    })
+    .catch(() => {});
+}
+const blobIds = (id: string): string[] => [id, `${id}|thumb`, `${id}|picture`];
+
+/** A message of mine that the server has given a number. */
+function keepSent(id: string, seq: number, serverTime: number): void {
+  const out = s.outgoing.get(id);
+  s.outgoing.delete(id);
+  if (out && s.keep && Number.isInteger(seq) && seq > 0) s.keep.live({ ...out, seq, serverTime, senderId: me().userId, clientMsgId: id, role: me().role });
 }
 
 /** For sign-in with a short code (codeLock.ts; the Android app has its own): the master key, and signing in with a session the server opened for a code. */
@@ -322,7 +527,7 @@ export const onPasswordSignIn = (hooks: typeof s.password): void => {
 export const unlockRequest = <T>(path: string, body: unknown): Promise<T> => api().request<T>("POST", path, body, { keepSession: true });
 /** What lets a registration for a code be made, besides the sign-in's ticket: the account password. */
 export type EnrollBy = { password: string };
-export async function enrollDevice(make: () => Promise<{ signKey: string; verifier: string; duressVerifier: string; days: number }>, by?: EnrollBy, onProgress?: OnProgress): Promise<{ deviceId: string; share: string; expiresAt: number }> {
+export async function enrollDevice(make: () => Promise<{ signKey: string; verifier: string; duressVerifier: string; days: number }>, by?: EnrollBy, onProgress?: OnProgress): Promise<{ deviceId: string; share: string; n?: number; expiresAt: number }> {
   // With the password, the message that proves it goes in the same request as the new values: the server checks and replaces in one step.
   let allow: Verification | { enrollTicket: string };
   if (by) allow = await beginVerify(by.password, "device", onProgress);
@@ -331,7 +536,7 @@ export async function enrollDevice(make: () => Promise<{ signKey: string; verifi
   // Only now, with the password proved or a ticket at hand: making the body may replace the keys of the registration there is.
   const body = await make();
   try {
-    const r = await api().request<{ deviceId: string; share: string; expiresAt: number }>("POST", "/auth/device", { ...body, ...allow }, { keepSession: true });
+    const r = await api().request<{ deviceId: string; share: string; n?: number; expiresAt: number }>("POST", "/auth/device", { ...body, ...allow }, { keepSession: true });
     s.enrollTicket = null;
     return r;
   } catch (e) {
@@ -344,9 +549,9 @@ export async function removeDevice(): Promise<void> {
   await api().request("DELETE", "/auth/device", undefined, { keepSession: true });
 }
 export const masterKey = (): Uint8Array | null => s.mk?.slice() ?? null;
-export async function resume(session: SessionPayload, mk: Uint8Array, onProgress: OnProgress = () => {}): Promise<void> {
+export async function resume(session: SessionPayload, mk: Uint8Array, onProgress: OnProgress = () => {}, kept?: Kept): Promise<void> {
   api().token = session.sessionToken;
-  await establish(session, mk, null, onProgress);
+  await establish(session, mk, null, onProgress, kept);
 }
 
 /**
@@ -355,6 +560,11 @@ export async function resume(session: SessionPayload, mk: Uint8Array, onProgress
  */
 export function lock(notice: string | null = null): void {
   if (s.api?.token) s.api.endSession(s.api.token);
+  s.keep?.lock();
+  s.keep = null;
+  s.fromKept = false;
+  s.syncing.clear();
+  s.outgoing.clear();
   cancelWork();
   callFlow.reset(); // the microphone and the peer connection go with the session
   s.ws?.stop();
@@ -493,7 +703,7 @@ export async function refreshMe(): Promise<void> {
  */
 /** `eventual`: the sign-in sync, where nothing has just been written, may be read with eventual consistency (half the cost on the server). */
 export async function refreshAdmins(eventual = false): Promise<void> {
-  const r = await api().get<{ admins?: { userId?: unknown; handle?: unknown; title?: unknown; starter?: unknown }[] }>("/admins" + (eventual ? "?eventual=1" : ""));
+  const r = await readList<{ admins?: { userId?: unknown; handle?: unknown; title?: unknown; starter?: unknown }[] }>("/admins", eventual ? "?eventual=1" : "");
   const admins: Record<string, string> = Object.create(null);
   const adminList: { userId: string; handle: string; starter?: boolean }[] = [];
   for (const x of Array.isArray(r.admins) ? r.admins : []) {
@@ -505,11 +715,23 @@ export async function refreshAdmins(eventual = false): Promise<void> {
 }
 
 // ---------- epochs and vault ----------
-export async function refreshEpochs(): Promise<void> {
-  const r = await api().get<{ current: number; next: number; epochs: { id: number; constant: string }[]; favorite: { current: number; epochs: { id: number; constant: string }[] } }>("/epochs");
+interface EpochsWire {
+  current: number;
+  next: number;
+  epochs: { id: number; constant: string }[];
+  favorite: { current: number; epochs: { id: number; constant: string }[] };
+}
+/** False when `v` is not what `GET /epochs` answers. */
+function applyEpochs(v: unknown): boolean {
+  const r = v as EpochsWire;
+  if (!r || !Array.isArray(r.epochs) || !Array.isArray(r.favorite?.epochs)) return false;
   s.epochs = toEpochs(r.epochs, r.current);
   s.nextEpoch = r.next;
   s.fav = { current: r.favorite.current, constants: new Map(r.favorite.epochs.map((e) => [e.id, e.constant])) };
+  return true;
+}
+export async function refreshEpochs(): Promise<void> {
+  applyEpochs(await api().get<EpochsWire>("/epochs"));
 }
 const epochs = (): Epochs => {
   if (!s.epochs) throw new ApiError(0, "internal");
@@ -523,6 +745,7 @@ async function putRecord(id: string, value: unknown, fileId?: string): Promise<v
     try {
       const r = await api().put<{ version: number }>(`/vault/${encodeURIComponent(id)}`, { baseVersion: base, ciphertext, ...(fileId ? { fileId } : {}) });
       s.versions.set(id, r.version);
+      s.keep?.keepRecord(id, r.version, ciphertext);
       return;
     } catch (e) {
       if (!(e instanceof ApiError) || e.code !== "conflict" || attempt === 1) throw e;
@@ -534,13 +757,17 @@ async function putRecord(id: string, value: unknown, fileId?: string): Promise<v
 async function deleteRecord(id: string): Promise<void> {
   await api().del(`/vault/${encodeURIComponent(id)}`);
   s.versions.delete(id);
+  s.keep?.dropRecord(id);
 }
 
 async function loadVault(): Promise<void> {
-  const r = await api().get<{ records: { id: string; version: number; deleted: boolean; ciphertext: string }[] }>("/vault?since=0");
+  await openVault((await api().get<{ records: VaultRow[] }>("/vault?since=0")).records);
+}
+
+async function openVault(records: VaultRow[]): Promise<void> {
   const userId = me().userId;
   const favorites: Favorite[] = [];
-  for (const rec of r.records) {
+  for (const rec of records) {
     if (rec.deleted) continue;
     s.versions.set(rec.id, rec.version);
     try {
@@ -635,7 +862,7 @@ interface WireRequest {
 
 export async function refreshContacts(eventual = false): Promise<void> {
   const myId = me().userId;
-  const reqs = (await api().get<{ requests: WireRequest[] }>("/contacts/requests")).requests;
+  const reqs = (await readList<{ requests: WireRequest[] }>("/contacts/requests")).requests;
   for (const r of reqs) {
     if (r.from.userId === myId && r.status === "accepted" && r.kx) {
       try {
@@ -650,7 +877,7 @@ export async function refreshContacts(eventual = false): Promise<void> {
       }
     }
   }
-  const list = (await api().get<{ contacts: { userId: string; handle: string; aliased?: boolean; alias?: string; role: string; convId: string; deleted?: boolean; lastAt?: number }[] }>("/contacts" + (eventual ? "?eventual=1" : ""))).contacts;
+  const list = (await readList<{ contacts: { userId: string; handle: string; aliased?: boolean; alias?: string; role: string; convId: string; deleted?: boolean; lastAt?: number }[] }>("/contacts", eventual ? "?eventual=1" : "")).contacts;
   // The server says when each chat last had a message, which orders the list.
   for (const c of list) noteActive(c.convId, c.lastAt ?? 0);
   const contacts: Contact[] = list.map((c) => ({ ...c, key: s.contactKeys.get(c.userId)?.key ?? null, nick: s.contactKeys.get(c.userId)?.nick }));
@@ -807,7 +1034,9 @@ function forgetContact(userId: string): void {
   s.contactKeys.get(userId)?.key.fill(0);
   s.contactKeys.delete(userId);
   s.versions.delete(`contact:${userId}`);
+  s.keep?.dropRecord(`contact:${userId}`);
   if (!convId) return;
+  s.keep?.dropChat(convId);
   dropCached(convId);
   s.sentRead.delete(convId);
   s.tombs.delete(convId);
@@ -964,6 +1193,10 @@ interface HistoryPage {
   lastSeq: number;
   hasMore: boolean;
   peerRead?: number;
+  /** How often messages of the chat were deleted or changed; with `sinceRev` in the request, which ones since, or that this is no longer known. */
+  rev?: number;
+  changed?: number[];
+  reset?: boolean;
 }
 
 function wipeVoiceId(id: string): void {
@@ -1052,7 +1285,16 @@ export async function loadHistory(conv: string): Promise<void> {
   const myId = me().userId;
   const gen = (s.loadGen.get(conv) ?? 0) + 1;
   s.loadGen.set(conv, gen);
-  const r = await api().get<HistoryPage>(`/messages?conv=${encodeURIComponent(conv)}&limit=${CACHE_MAX}`);
+  const keep = s.keep;
+  let r: HistoryPage | null = null;
+  if (keep && (keep.isCurrent(conv) || (await syncChat(keep, conv)))) {
+    const kept = await keep.newest(conv, CACHE_MAX).catch(() => null);
+    if (kept) {
+      r = { messages: kept.messages, lastSeq: kept.last, hasMore: kept.hasMore };
+      verifyChat(keep, conv);
+    }
+  }
+  r ??= await api().get<HistoryPage>(`/messages?conv=${encodeURIComponent(conv)}&limit=${CACHE_MAX}`);
   const incoming = await Promise.all(r.messages.map((w) => toMsg({ ...w, conv }, w.senderId === myId)));
   if (!token || s.api?.token !== token || s.loadGen.get(conv) !== gen) return;
   replaceRange(conv, incoming, (m) => m.seq === 0 || m.seq > r.lastSeq);
@@ -1075,7 +1317,14 @@ export async function loadOlder(conv: string): Promise<void> {
   const oldest = (useChat.getState().messages[conv] ?? []).reduce((n, m) => (m.seq > 0 ? Math.min(n, m.seq) : n), Infinity);
   if (!Number.isFinite(oldest)) return;
   const gen = s.loadGen.get(conv) ?? 0;
-  const r = await api().get<HistoryPage>(`/messages?conv=${encodeURIComponent(conv)}&beforeSeq=${oldest}&limit=${PAGE}`);
+  const keep = s.keep;
+  const kept = keep?.isCurrent(conv) ? await keep.older(conv, oldest, PAGE).catch(() => null) : null;
+  let r: HistoryPage;
+  if (kept) r = { messages: kept.messages, lastSeq: 0, hasMore: kept.hasMore };
+  else {
+    r = await api().get<HistoryPage>(`/messages?conv=${encodeURIComponent(conv)}&beforeSeq=${oldest}&limit=${PAGE}`);
+    if (keep?.isCurrent(conv)) void keep.extend(conv, r.messages.map((w) => ({ ...w, conv })), oldest, r.hasMore).catch(() => {});
+  }
   const incoming = await Promise.all(r.messages.map((w) => toMsg({ ...w, conv }, w.senderId === myId)));
   // The chat was reloaded or dropped meanwhile (reconnect, sign-out): these older messages no longer belong to what is cached.
   if (!token || s.api?.token !== token || (s.loadGen.get(conv) ?? 0) !== gen) return;
@@ -1090,6 +1339,7 @@ async function resync(reconnected: boolean): Promise<void> {
   if (reconnected) {
     // A read mark sent over the old connection may never have arrived: the open chat sends its position again.
     s.sentRead.clear();
+    s.keep?.doubtAll();
     for (const conv of Object.keys(useChat.getState().messages)) if (conv !== active) dropCached(conv);
   }
   if (active) {
@@ -1124,6 +1374,7 @@ export async function openConversation(conv: string | null): Promise<void> {
 
 /** The `updated` push: an official message changed (a card was used or revoked). The cached copy is replaced; one that is not cached loads fresh when the chat opens. */
 function updateOfficial(conv: string, seq: number, kind: string, data: Record<string, unknown>): void {
+  s.keep?.changed(conv, seq, kind, data);
   const st = useChat.getState();
   const cur = st.messages[conv];
   if (!cur?.some((m) => m.seq === seq && !m.deleted)) return;
@@ -1147,6 +1398,7 @@ function forgetDeleted(conv: string, seqs: readonly number[]): void {
   let tomb = s.tombs.get(conv);
   if (!tomb) s.tombs.set(conv, (tomb = new Set()));
   for (const n of seqs) tomb.add(n);
+  forgetKept(conv, seqs);
   const st = useChat.getState();
   const cur = st.messages[conv];
   if (!cur) return;
@@ -1435,10 +1687,16 @@ async function openStored(conv: string, m: Msg, storedId: string, part?: { t: nu
     return null;
   }
   let ct: string;
+  const keptId = part ? `${storedId}|${part.of}` : storedId;
   try {
-    // A short-lived address for the raw ciphertext; 404 from either step (retention, wipe, an upload that never finished) is the same: gone.
-    const { download } = await api().get<{ download: { url: string; expiresAt: number } }>(`/files/${encodeURIComponent(storedId)}`);
-    ct = toB64(await downloadBytes(download.url, part ? (part.of === "thumb" ? { from: 0, to: part.t - 1 } : { from: part.t }) : undefined));
+    let raw = (await s.keep?.blob(conv, keptId)) ?? null;
+    if (!raw) {
+      // A short-lived address for the raw ciphertext; 404 from either step (retention, wipe, an upload that never finished) is the same: gone.
+      const { download } = await api().get<{ download: { url: string; expiresAt: number } }>(`/files/${encodeURIComponent(storedId)}`);
+      raw = await downloadBytes(download.url, part ? (part.of === "thumb" ? { from: 0, to: part.t - 1 } : { from: part.t }) : undefined);
+      s.keep?.keepBlob(conv, keptId, raw, part?.of === "thumb" || m.payload?.k === "voice");
+    }
+    ct = toB64(raw);
   } catch (e) {
     // Older than the retention period, or removed with a wipe: gone for good.
     if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
@@ -1508,12 +1766,14 @@ async function transmit(conv: string, m: Msg): Promise<void> {
   if (!key || !m.payload) throw new ApiError(0, "forbidden");
   const { epoch, ct } = await encryptMessage(key, epochs(), m.payload, { conv, senderId: m.senderId, clientMsgId: m.id, gen });
   const frame = { t: "send", conv, clientMsgId: m.id, epoch, gen, ct };
+  if (s.keep) s.outgoing.set(m.id, { conv, epoch, gen, ct });
   if (s.ws?.send(frame)) {
     armSendTimer(conv, m.id); // the answer arrives as a frame; if it does not, the message is shown as failed and can be sent again
     return;
   }
   const r = await api().post<{ seq: number; used?: number }>("/messages", frame);
   addMessage(conv, { ...m, seq: r.seq, status: "sent" });
+  keepSent(m.id, r.seq, Date.now() + useChat.getState().clockSkew);
   countSent(r.used);
 }
 
@@ -1524,6 +1784,10 @@ export async function onFrame(f: Frame): Promise<void> {
     const w = f as unknown as WireMessage;
     // Deleted before this push was handled (the delete push can overtake it): nothing to show, nothing to ring for.
     if (w.deleted || s.tombs.get(w.conv)?.has(w.seq)) return;
+    if (s.keep) {
+      const { t: _frame, ...kept } = w as WireMessage & { t?: string };
+      s.keep.live(kept);
+    }
     const official = typeof w.kind === "string";
     if (official && useChat.getState().official !== w.conv) patch({ official: w.conv });
     if (!official && !s.epochs?.labels.has(w.epoch)) await refreshEpochs().catch(() => {});
@@ -1572,6 +1836,7 @@ export async function onFrame(f: Frame): Promise<void> {
     const list = useChat.getState().messages[conv] ?? [];
     const m = list.find((x) => x.id === f.clientMsgId && x.mine);
     if (m) addMessage(conv, { ...m, seq: Number(f.seq), status: "sent" });
+    keepSent(String(f.clientMsgId), Number(f.seq), typeof f.serverTime === "number" ? f.serverTime : Date.now() + useChat.getState().clockSkew);
     countSent(f.used);
   } else if (f.t === "error") {
     for (const [conv, list] of Object.entries(useChat.getState().messages)) {
@@ -1729,7 +1994,7 @@ function notifyIncoming(conv: string): void {
 type WireGroup = Omit<Group, "keys"> & { lastAt?: number };
 
 export async function refreshGroups(eventual = false): Promise<void> {
-  const list = (await api().get<{ groups: WireGroup[] }>("/groups" + (eventual ? "?eventual=1" : ""))).groups;
+  const list = (await readList<{ groups: WireGroup[] }>("/groups", eventual ? "?eventual=1" : "")).groups;
   const groups: Group[] = [];
   for (const g of list) {
     noteActive(g.id, g.lastAt ?? 0);
@@ -1760,6 +2025,7 @@ export async function refreshGroups(eventual = false): Promise<void> {
 /** A group I was removed from (or a contact that is gone) leaves no badge, draft or open chat behind. */
 function forgetChats(gone: string[]): void {
   if (gone.length === 0) return;
+  for (const conv of gone) s.keep?.dropChat(conv);
   const st = useChat.getState();
   const drop = <T,>(r: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(r).filter(([k]) => !gone.includes(k)));
   patch({
@@ -1937,6 +2203,7 @@ export async function editNote(id: string, text: string): Promise<void> {
 export async function removeFavorite(id: string): Promise<void> {
   const f = useChat.getState().favorites.find((x) => x.id === id);
   if (f) await deleteRecord(`fav:${f.gen}:${id}`);
+  if (f) s.keep?.dropBlobs("", ["all", "thumb", "picture"].map((p) => `${f.gen}:${id}|${p}`));
   wipeFavoriteCache(id);
   patch({ favorites: useChat.getState().favorites.filter((f) => f.id !== id) });
   void refreshUsage();
@@ -1968,9 +2235,15 @@ async function openFavoriteFile(f: Favorite, part?: "thumb" | "picture"): Promis
   // With a preview, `t` bytes at the start are the preview and the rest is the picture; only the part asked for is downloaded.
   const span = f.t && part ? (part === "thumb" ? { from: 0, to: f.t - 1 } : { from: f.t }) : undefined;
   let raw: Uint8Array;
+  const keptId = `${f.gen}:${f.id}|${span ? part : "all"}`;
   try {
-    const { download } = await api().get<{ download: { url: string; expiresAt: number } }>(`/favorites/${encodeURIComponent(`fav:${f.gen}:${f.id}`)}/file`);
-    raw = await downloadBytes(download.url, span);
+    const kept = (await s.keep?.blob("", keptId)) ?? null;
+    if (kept) raw = kept;
+    else {
+      const { download } = await api().get<{ download: { url: string; expiresAt: number } }>(`/favorites/${encodeURIComponent(`fav:${f.gen}:${f.id}`)}/file`);
+      raw = await downloadBytes(download.url, span);
+      s.keep?.keepBlob("", keptId, raw, part === "thumb" || f.kind === "voice");
+    }
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 410)) return null;
     throw e;
@@ -2154,7 +2427,7 @@ function countSent(used: unknown): void {
 /** Read when the "Me" pages open, after a sign-in and after a `monthly_limit` (never after every message: it reads all of the person's favourites). */
 export async function refreshUsage(eventual = false): Promise<void> {
   try {
-    patch({ usage: await api().get<NonNullable<ChatState["usage"]>>("/usage" + (eventual ? "?eventual=1" : "")) });
+    patch({ usage: await readList<NonNullable<ChatState["usage"]>>("/usage", eventual ? "?eventual=1" : "") });
   } catch {
     /* the count is only shown, never needed */
   }

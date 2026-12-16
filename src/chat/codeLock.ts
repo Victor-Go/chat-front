@@ -12,9 +12,16 @@ import { create } from "zustand";
 import { lockAdmin } from "./adminLock";
 import { enrollDevice, lock, logout, masterKey, onPasswordSignIn, onSignedOutByServer, onSignInGone, removeDevice, resume, unlockRequest, type EnrollBy, type OnProgress, type SessionPayload } from "./client";
 import { readStored, writeStored, type Stored } from "./codeStore";
+import { newHeader, openHeader, type DeviceKey } from "./lockbox/box";
+import { canKeep, idbStore } from "./lockbox/idb";
+import type { Kept } from "./lockbox/keeper";
+import { holdTab, releaseTab } from "./lockbox/tab";
+import { isUnlockInfo, openAfterCode, type HeaderSlot } from "./lockbox/unlocked";
+import { appMessages } from "./i18nApp";
+import { useLangStore } from "./lang";
 import { fromB64, toB64 } from "./crypto/b64";
 import { ApiError } from "./net/api";
-import { useChat } from "./store";
+import { patch, useChat } from "./store";
 import { solveInWorkers } from "./workers/client";
 import type { Challenge } from "./workers/solve";
 
@@ -45,10 +52,17 @@ function adopt(next: Registration | null): void {
 
 const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("chat-code");
 
-async function put(next: Registration | null): Promise<void> {
+/** The local data of a registration that is over. What opens it goes with the registration; this takes the bytes as well. */
+function wipeData(): void {
+  if (canKeep()) void idbStore.wipe().catch(() => undefined);
+}
+
+async function put(next: Registration | null): Promise<boolean> {
+  if (next === null || next.deviceId !== reg?.deviceId) wipeData();
   adopt(next);
-  await writeStored(next);
+  const written = await writeStored(next);
   channel?.postMessage(null);
+  return written;
 }
 
 /** Reads what is stored: at the start, and whenever another tab has changed it. */
@@ -75,14 +89,18 @@ channel?.addEventListener("message", (e: MessageEvent) => {
 /** The registration is over for this browser. */
 export function forget(): void {
   adopt(null);
+  wipeData();
   void writeStored(null).then(() => channel?.postMessage(null));
 }
 
-/** The same for one registration: another tab may have stored a newer one meanwhile. */
-async function drop(deviceId: string): Promise<void> {
+/** The same for one registration: another tab may have stored a newer one meanwhile. False: it could not be deleted here. */
+async function drop(deviceId: string): Promise<boolean> {
   const found = await readStored();
-  if (found && found.deviceId !== deviceId) return adopt(found);
-  await put(null);
+  if (found && found.deviceId !== deviceId) {
+    adopt(found);
+    return true;
+  }
+  return put(null);
 }
 
 /** Between the sign-in page and the code screen, in this tab only. */
@@ -148,8 +166,77 @@ async function boxUp(share: string, outer: CryptoKey, plain: Uint8Array): Promis
 }
 
 async function unbox(share: string, r: Registration): Promise<Uint8Array> {
+  if (!r.box) throw new Error("no box");
   const both = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(r.box.iv) }, r.outer, bytes(r.box.ct)));
   return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(both.slice(0, 12)) }, await shareKey(share), bytes(both.slice(12))));
+}
+
+/** The most pictures and recordings a browser keeps. */
+const MEDIA_MAX = 100 * 1024 * 1024;
+
+const deviceKey = (outer: CryptoKey): DeviceKey => ({
+  seal: async (plain) => {
+    const iv = randomBytes(12);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: bytes(iv) }, outer, bytes(plain)));
+    const both = new Uint8Array(12 + ct.length);
+    both.set(iv);
+    both.set(ct, 12);
+    return toB64(both);
+  },
+  open: async (sealed) => {
+    const both = fromB64(sealed);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(both.slice(0, 12)) }, outer, bytes(both.slice(12))));
+  },
+});
+
+/** The header of one registration, where the registration is kept. */
+function headerSlot(deviceId: string): HeaderSlot {
+  const current = async () => {
+    const found = await readStored();
+    if (found === undefined) throw new Error("cannot read");
+    if (found?.deviceId !== deviceId) throw new Error("another registration");
+    return found;
+  };
+  return {
+    read: async () => (await current()).lockbox ?? null,
+    write: async (header, confirmed) => {
+      const found = await current();
+      const next: Stored = { ...found, lockbox: header, ...(confirmed ? { box: undefined } : {}) };
+      if (!(await writeStored(next))) throw new Error("not stored");
+      if (reg?.deviceId === deviceId) reg = next;
+    },
+  };
+}
+
+/** The master key, and the local data where there is some, after a right code. Null: nothing here opens with what the server handed out. */
+async function openWhatIsKept(r: Registration, share: string, info: unknown): Promise<{ mk: Uint8Array; kept?: Kept } | null> {
+  const owner = { userId: r.userId, deviceId: r.deviceId };
+  if (isUnlockInfo(info) && canKeep()) {
+    await holdTab(() => lock(null));
+    try {
+      const opened = await openAfterCode({ share, info, owner, device: deviceKey(r.outer), slot: headerSlot(r.deviceId), store: idbStore, mediaMax: MEDIA_MAX, earlierMasterKey: () => unbox(share, r), released: releaseTab });
+      if (opened.kind === "dead") {
+        releaseTab();
+        return null;
+      }
+      return { mk: opened.mk, kept: opened.kept };
+    } catch (e) {
+      releaseTab();
+      throw e;
+    }
+  }
+  // A server that says nothing about local data (an older one, put back): the master key alone, from wherever it is.
+  if (r.lockbox) {
+    const shares = r.lockbox.wraps.map((w) => ({ n: w.n, share }));
+    const opened = await openHeader(r.lockbox, deviceKey(r.outer), owner, shares);
+    opened?.dk.fill(0);
+    if (opened) return { mk: opened.mk };
+  }
+  try {
+    return { mk: await unbox(share, r) };
+  } catch {
+    return null;
+  }
 }
 
 /** WebCrypto signs as r || s; the server reads ASN.1 DER. */
@@ -183,11 +270,11 @@ export async function enroll(code: string, duress: string | null, days: Days, by
     const verifier = await valueOf(code, salt, hmac);
     const duressVerifier = duress ? await valueOf(duress, salt, hmac) : toB64(randomBytes(32));
     const r = await enrollDevice(async () => ({ signKey, verifier, duressVerifier, days }), by, onProgress);
-    const box = await boxUp(r.share, outer, mk);
+    const kept = typeof r.n === "number" && canKeep() ? { lockbox: await newHeader(deviceKey(outer), { userId, deviceId: r.deviceId }, { n: r.n, share: r.share }, mk) } : { box: await boxUp(r.share, outer, mk) };
     // Signed out while this was under way (idle, a sign-in elsewhere): there is nothing to keep.
     if (useChat.getState().phase !== "ready") throw new ApiError(401, "unauthorized");
     oneTime = false;
-    await put({ deviceId: r.deviceId, userId, salt, expiresAt: r.expiresAt, sign: pair.privateKey, hmac, outer, box });
+    await put({ deviceId: r.deviceId, userId, salt, expiresAt: r.expiresAt, sign: pair.privateKey, hmac, outer, ...kept });
   } finally {
     mk.fill(0);
   }
@@ -216,6 +303,7 @@ interface Answer {
   k: "ok" | "wiped";
   share?: string;
   session?: SessionPayload;
+  lockbox?: unknown;
 }
 
 /** Sends a code; with null, the last one again (after a failure that brought no answer). */
@@ -240,21 +328,25 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
       const raw = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, r.sign, bytes(utf8(`chat-unlock-v1\n${r.deviceId}\n${pow.id}\n${attemptId}\n${verifier}`)));
       const signature = toB64(derSignature(new Uint8Array(raw)));
       taking(); // here and not earlier: the proof of work may take longer than the other tabs listen for
-      const answer = await unlockRequest<Answer>("/auth/device/unlock", { deviceId: r.deviceId, attemptId, verifier, pow, signature, client });
+      const answer = await unlockRequest<Answer>("/auth/device/unlock", { deviceId: r.deviceId, attemptId, verifier, pow, signature, client, ...(canKeep() ? { lockbox: { chg: "" } } : {}) });
       pending = null;
       if (answer.k === "wiped") {
         await drop(r.deviceId);
         return { kind: "gone", reason: "duress" };
       }
       if (!answer.share || !answer.session) return { kind: "retry", error: new ApiError(0, "internal") };
-      let mk: Uint8Array;
-      try {
-        mk = await unbox(answer.share, r);
-      } catch {
+      const opened = await openWhatIsKept(r, answer.share, answer.lockbox);
+      if (!opened) {
         await drop(r.deviceId);
         return { kind: "gone", reason: "ended" };
       }
-      await resume(answer.session, mk);
+      try {
+        await resume(answer.session, opened.mk, () => undefined, opened.kept);
+      } catch (e) {
+        opened.kept?.box.lock();
+        opened.kept?.released();
+        throw e;
+      }
       lockAdmin(); // management asks for the password first in a session opened with the code
       return { kind: "ok" };
     } catch (e) {
@@ -278,9 +370,17 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
 
 /** The person signs out. A kept sign-in takes its registration with it; a one-time one leaves it alone. */
 export async function signOut(): Promise<void> {
-  if (reg && !oneTime && reg.userId === useChat.getState().me?.userId) {
-    await removeDevice().catch(() => undefined);
-    await drop(reg.deviceId);
+  // From the code screen there is no session, and the registration goes on this device alone.
+  const mine = reg && !oneTime && (useChat.getState().phase !== "ready" || reg.userId === useChat.getState().me?.userId) ? reg.deviceId : null;
+  let ended = true;
+  if (mine) {
+    const told = await removeDevice().then(
+      () => true,
+      () => false,
+    );
+    // Either is enough: without the share nothing here opens, and without what is here the share opens nothing.
+    ended = (await drop(mine)) || told;
   }
   await logout();
+  if (!ended) patch({ notice: appMessages[useLangStore.getState().lang].code.signOutIncomplete });
 }
