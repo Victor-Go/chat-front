@@ -106,7 +106,7 @@ export function App() {
       {ready && !offerCode && <WelcomeNotice />}
       {ready && warning && (
         <div className="ch-toast" role="alert">
-          {a.idleWarning}
+          {registered ? a.idleWarningLock : a.idleWarning}
         </div>
       )}
       {/* Outside #root: that element is blurred while covered, and a blurred (or filtered-ancestor) cover would blur its own text and be sized by the page content. */}

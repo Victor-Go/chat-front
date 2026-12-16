@@ -309,9 +309,15 @@ export async function enrollDevice(body: { signKey: string; verifier: string; du
   if (password !== undefined) allow = { proof: await stepUp(password, "device", onProgress) };
   else if (s.enrollTicket) allow = { enrollTicket: s.enrollTicket };
   else throw new ApiError(400, "pow_invalid");
-  const r = await api().request<{ deviceId: string; share: string; expiresAt: number }>("POST", "/auth/device", { ...body, ...allow }, { keepSession: true });
-  s.enrollTicket = null;
-  return r;
+  try {
+    const r = await api().request<{ deviceId: string; share: string; expiresAt: number }>("POST", "/auth/device", { ...body, ...allow }, { keepSession: true });
+    s.enrollTicket = null;
+    return r;
+  } catch (e) {
+    // The server no longer takes the ticket (it lasts ten minutes): from here on the password is asked for.
+    if ("enrollTicket" in allow && e instanceof ApiError && e.code === "pow_invalid") s.enrollTicket = null;
+    throw e;
+  }
 }
 export async function removeDevice(): Promise<void> {
   await api().request("DELETE", "/auth/device", undefined, { keepSession: true });

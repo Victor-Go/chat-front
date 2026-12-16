@@ -5,6 +5,7 @@ import { codeProblem, pairProblem } from "../codes";
 import { DAYS, enroll, forget, prepare, unlock, type Days } from "../codeLock";
 import { enrollTicket, type Progress } from "../client";
 import { errorOf } from "../i18nApp";
+import { ApiError } from "../net/api";
 import { patch } from "../store";
 import { useLang } from "../useChat";
 import { Secret } from "./Secret";
@@ -104,7 +105,7 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
   const t = a.code;
   const [step, setStep] = useState<Step>(() => (enrollTicket() ? "code" : "password"));
   const [password, setPassword] = useState("");
-  const [useTicket] = useState(() => enrollTicket() !== null);
+  const [useTicket, setUseTicket] = useState(() => enrollTicket() !== null);
   const [code, setCode] = useState("");
   const [duress, setDuress] = useState<string | null>(null);
   const [days, setDays] = useState<Days>(7);
@@ -153,9 +154,11 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
       await enroll(code, duress, days, useTicket ? undefined : password, setProgress);
       onDone();
     } catch (e) {
-      // A wrong password, or a ticket that has run out: back to the start with the reason.
-      setError(errorOf(a, e));
-      if (!useTicket) {
+      // A ticket that has run out is replaced by the password, without a word; a wrong password is asked for again, with the reason.
+      const ranOut = useTicket && e instanceof ApiError && e.code === "pow_invalid";
+      if (ranOut) setUseTicket(false);
+      else setError(errorOf(a, e));
+      if (ranOut || !useTicket) {
         setPassword("");
         setStep("password");
       }
@@ -166,7 +169,8 @@ export function CodeSetup({ onDone, embedded = false }: { onDone: () => void; em
   const next = () => {
     if (password === "") return;
     setError(null);
-    setStep("code");
+    // Back from the last step for the password: the codes are chosen already.
+    setStep(code ? "term" : "code");
   };
 
   const title = { password: t.password, code: t.choose, again: t.again, duress: t.chooseDuress, duressAgain: t.again, term: t.term }[step];
