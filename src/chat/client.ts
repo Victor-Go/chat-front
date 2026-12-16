@@ -403,7 +403,7 @@ async function settleKept(keep: Keeper, plan: Plan): Promise<void> {
   for (const row of rows) {
     const [conv, last, rev, , peer] = row;
     if (peer > 0) reads[conv] = Math.max(reads[conv] ?? 0, peer);
-    const meta = plan.full ? null : await keep.chat(conv);
+    const meta = await keep.chat(conv);
     if (meta && meta.last === last && meta.rev === rev) keep.markCurrent(conv);
     else behind.push(row);
   }
@@ -462,6 +462,21 @@ function syncChat(keep: Keeper, conv: string): Promise<boolean> {
     .finally(() => s.syncing.delete(conv));
   s.syncing.set(conv, work);
   return work;
+}
+
+/**
+ * A chat shown from the local data is compared with the server once the live connection is up: a message that arrived between the unlock's
+ * answer and that connection was pushed to nobody. It is shown at once and read again only if the comparison found something.
+ */
+function verifyChat(keep: Keeper, conv: string): void {
+  if (keep.isVerified(conv) || useChat.getState().socket !== "open") return;
+  keep.markVerified(conv);
+  void (async () => {
+    const before = await keep.chat(conv);
+    if (!(await syncChat(keep, conv))) return;
+    const after = await keep.chat(conv);
+    if (s.keep === keep && useChat.getState().activeConv === conv && (before?.last !== after?.last || before?.rev !== after?.rev)) await loadHistory(conv);
+  })().catch(() => {});
 }
 
 /** Messages that are deleted: the kept copies become markers, and the kept bytes of their pictures and recordings go. */
@@ -1274,7 +1289,10 @@ export async function loadHistory(conv: string): Promise<void> {
   let r: HistoryPage | null = null;
   if (keep && (keep.isCurrent(conv) || (await syncChat(keep, conv)))) {
     const kept = await keep.newest(conv, CACHE_MAX).catch(() => null);
-    if (kept) r = { messages: kept.messages, lastSeq: kept.last, hasMore: kept.hasMore };
+    if (kept) {
+      r = { messages: kept.messages, lastSeq: kept.last, hasMore: kept.hasMore };
+      verifyChat(keep, conv);
+    }
   }
   r ??= await api().get<HistoryPage>(`/messages?conv=${encodeURIComponent(conv)}&limit=${CACHE_MAX}`);
   const incoming = await Promise.all(r.messages.map((w) => toMsg({ ...w, conv }, w.senderId === myId)));

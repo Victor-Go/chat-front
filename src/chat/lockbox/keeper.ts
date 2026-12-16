@@ -87,6 +87,8 @@ interface BlobInfo {
   group: string;
   size: number;
   used: number;
+  /** When the bytes were kept. */
+  at: number;
   /** Previews and recordings outlast whole pictures when room is needed. */
   small: boolean;
 }
@@ -104,6 +106,11 @@ export class Keeper {
   private readonly chats = new Map<string, ChatMeta>();
   /** Chats whose kept messages are known to be what the server has. */
   private readonly current = new Set<string>();
+  /**
+   * Chats that have been compared with the server since the live connection came up. What an unlock found current may have missed a message
+   * in the moment between the unlock's answer and that connection.
+   */
+  private readonly verified = new Set<string>();
   /** Bumped by every message that arrives for a chat which is not current: a read of that chat that was under way is not the last word. */
   private readonly missed = new Map<string, number>();
   private blobs: Map<string, BlobInfo> | null = null;
@@ -126,6 +133,7 @@ export class Keeper {
   lock(): void {
     this.box.lock();
     this.current.clear();
+    this.verified.clear();
     this.chats.clear();
     this.kept.released();
   }
@@ -153,7 +161,8 @@ export class Keeper {
       const now = this.now();
       const full = !state || typeof state.chg !== "string" || !(now - state.fullAt < FULL_EVERY_MS) || now < state.fullAt;
       if (full) {
-        if (!this.box.fresh) await this.box.clear();
+        // The lists and the records are read again as a whole. Messages and files stay: each chat is brought up to date by its revision.
+        if (!this.box.fresh) await this.box.commit([{ delGroup: "vault", group: "" }, { delGroup: "get", group: "" }]);
         state = null;
       }
       this.state = state;
@@ -181,6 +190,15 @@ export class Keeper {
       if (known) {
         const alive = new Set(known.map((r) => r[0]));
         for (const { id } of await this.box.list<ChatMeta>("chat")) if (!alive.has(id)) ops.push(...(await this.dropOps(id)));
+      }
+      // What is past the retention period goes now, whether or not its chat is opened again. (A favourite's file has no chat and no period.)
+      for (const { id } of await this.box.list<ChatMeta>("chat")) await this.messages(id);
+      const oldest = this.now() - this.retentionMs();
+      const index = await this.index();
+      for (const [key, b] of index) {
+        if (b.group === "" || !(b.at < oldest)) continue;
+        index.delete(key);
+        ops.push({ del: "blob", group: b.group, id: (JSON.parse(key) as [string, string])[1] }, { del: "blobix", id: key });
       }
       await this.box.commit(ops);
     });
@@ -233,9 +251,16 @@ export class Keeper {
   markCurrent(conv: string): void {
     this.current.add(conv);
   }
+  isVerified(conv: string): boolean {
+    return this.verified.has(conv);
+  }
+  markVerified(conv: string): void {
+    this.verified.add(conv);
+  }
   /** Nothing is known to be current any more (the live connection was down). */
   doubtAll(): void {
     this.current.clear();
+    this.verified.clear();
   }
   missedCount(conv: string): number {
     return this.missed.get(conv) ?? 0;
@@ -423,7 +448,7 @@ export class Keeper {
         }
       }
       if (total > this.kept.mediaMax) return;
-      const info: BlobInfo = { group, size: bytes.length, used: this.now(), small };
+      const info: BlobInfo = { group, size: bytes.length, used: this.now(), at: this.now(), small };
       ops.push({ putBytes: "blob", group, id, bytes }, { put: "blobix", id: key, value: info });
       await this.box.commit(ops);
       for (const k of evicted) index.delete(k);

@@ -173,6 +173,45 @@ describe("kept messages", () => {
   });
 });
 
+describe("what stays through the full read every twelve hours", () => {
+  it("is the messages and the files; the lists and the records are read again", async () => {
+    let k = await keeper();
+    await k.plan();
+    await k.applyVault([{ id: "settings", version: 1, ciphertext: "x" }], 1);
+    k.keepList("/contacts", { contacts: [] });
+    await k.replaceChat("c", [msg(1), msg(2)], 2, 3, false);
+    k.keepBlob("c", "file", new Uint8Array(10), false);
+    await k.idle();
+    await k.settle([["c", 2, 3, 2, 0]]);
+    now += 13 * 3600_000;
+    k = await keeper();
+    expect((await k.plan()).full).toBe(true);
+    expect(await k.vault()).toEqual([]);
+    expect(await k.readList("/contacts")).toBeNull();
+    expect(await k.chat("c")).toMatchObject({ last: 2, rev: 3 });
+    expect(await seqs(k)).toEqual([1, 2]);
+    expect(await k.blob("c", "file")).not.toBeNull();
+  });
+});
+
+describe("the end of the retention period", () => {
+  it("is applied at an unlock to chats nobody opens, and to their files but not to a favourite's", async () => {
+    const k = await keeper();
+    await k.plan();
+    await k.replaceChat("c", [msg(1), msg(2, { serverTime: now + 25 * DAY })], 2, 0, false);
+    k.keepBlob("c", "file", new Uint8Array(10), false);
+    k.keepBlob("", "favourite", new Uint8Array(10), false);
+    await k.idle();
+    now += 31 * DAY;
+    await k.plan();
+    await k.settle([["c", 2, 0, 2, 0]]);
+    now -= 31 * DAY; // read with a clock at which nothing would be hidden: it is gone from the store
+    expect(await seqs(k)).toEqual([2]);
+    expect(await k.blob("c", "file")).toBeNull();
+    expect(await k.blob("", "favourite")).not.toBeNull();
+  });
+});
+
 describe("kept pictures and recordings", () => {
   const bytes = (n: number) => new Uint8Array(n).fill(1);
 
