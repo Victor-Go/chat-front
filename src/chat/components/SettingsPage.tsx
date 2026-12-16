@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AtSign, Bell, Globe, LockKeyhole, KeyRound, ShieldAlert, Trash2, Volume2, Wifi } from "lucide-react";
+import { AtSign, Bell, Globe, LockKeyhole, KeyRound, Trash2, Volume2, Wifi } from "lucide-react";
 import { ApiError, changeHandle, changePassword, deleteAccount, enableNotifications, notificationsSupported, saveLanguage, setSoundEnabled, type Progress } from "../client";
 import { getConfig } from "../config";
 import { errorOf } from "../i18nApp";
@@ -8,7 +8,7 @@ import { checkHealth, type HealthState } from "../net/health";
 import { PATH, SETTINGS_DETAILS, go, useLocation } from "../route";
 import { useChat } from "../store";
 import { remove as removeCode, useCodeLock } from "../codeLock";
-import { CodeSetup } from "./CodeLock";
+import { CodeReset } from "./CodeLock";
 import { useLang } from "../useChat";
 import { WEB_VERSION } from "../version";
 import { badPasswordChars, checkHandle, checkPassword } from "../validation";
@@ -45,36 +45,23 @@ function SoundPage() {
   );
 }
 
-/** Says nothing about whether there is a duress code: somebody may be looking on. */
-function DuressPage() {
-  const { a } = useLang();
-  const [setting, setSetting] = useState(false);
-  if (setting) return <CodeSetup embedded onDone={() => setSetting(false)} />;
-  return (
-    <Group footer={a.code.duressTogether}>
-      <Row title={a.code.duressSet} onClick={() => setSetting(true)} />
-    </Group>
-  );
-}
-
 function PasswordMenu() {
   const { a } = useLang();
   const registered = useCodeLock((s) => s.registered);
   return (
     <Group>
       <Row icon={<Icon color="#8e8e93"><KeyRound size={18} /></Icon>} title={a.accountPassword} chevron onClick={() => go(PATH.settingsDetail("account"))} />
-      {registered && <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={registered ? a.code.on : a.code.notSet} chevron onClick={() => go(PATH.settingsDetail("code"))} />}
-      {registered && <Row icon={<Icon color="#ff3b30"><ShieldAlert size={18} /></Icon>} title={a.code.duressTitle} chevron onClick={() => go(PATH.settingsDetail("duress"))} />}
+      {registered && <Row icon={<Icon color="#ff9500"><LockKeyhole size={18} /></Icon>} title={a.code.title} value={a.code.on} chevron onClick={() => go(PATH.settingsDetail("code"))} />}
     </Group>
   );
 }
 
 function CodePage() {
   const { a } = useLang();
-  const { registered, expiresAt } = useCodeLock();
+  const expiresAt = useCodeLock((s) => s.expiresAt);
   const [setting, setSetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (setting) return <CodeSetup embedded onDone={() => setSetting(false)} />;
+  if (setting) return <CodeReset onDone={() => setSetting(false)} />;
   const off = () => {
     setError(null);
     removeCode().catch((e) => setError(errorOf(a, e)));
@@ -82,9 +69,9 @@ function CodePage() {
   return (
     <>
       {error && <ErrorBanner>{error}</ErrorBanner>}
-      <Group footer={registered ? a.code.until(new Date(expiresAt).toLocaleString()) : undefined}>
-        <Row title={registered ? a.code.change : a.code.set} onClick={() => setSetting(true)} />
-        {registered && <Row title={a.code.off} destructive onClick={off} />}
+      <Group footer={a.code.until(new Date(expiresAt).toLocaleString())}>
+        <Row title={a.code.change} onClick={() => setSetting(true)} />
+        <Row title={a.code.off} destructive onClick={off} />
       </Group>
     </>
   );
@@ -296,13 +283,16 @@ export function SettingsFlow() {
   const { path } = useLocation();
   const detail = DETAILS.find((d) => path === PATH.settingsDetail(d)) ?? null;
   const setDetail = (d: Detail) => go(PATH.settingsDetail(d));
+  // Also right after the code is switched off: there is no such page any more.
+  useEffect(() => {
+    if (detail === "code" && !kept) go(PATH.settingsDetail("password"));
+  }, [detail, kept]);
   const isAdmin = me.role === "admin";
 
   if (detail) {
     const titles: Record<Detail, string> = {
       language: a.language,
       code: a.code.title,
-      duress: a.code.duressTitle,
       account: a.accountPassword,
       sound: a.soundLabel,
       notifications: a.notifications,
@@ -311,13 +301,12 @@ export function SettingsFlow() {
       connection: a.connection,
       delete: a.deleteAccount,
     };
-    const inPassword = detail === "code" || detail === "duress" || detail === "account";
+    const inPassword = detail === "code" || detail === "account";
     return (
       <Page title={titles[detail]} onBack={() => go(inPassword ? PATH.settingsDetail("password") : PATH.settings)} backLabel={inPassword ? a.passwordSection : a.settingsTitle}>
         {detail === "language" && <LanguagePage />}
         {detail === "sound" && <SoundPage />}
         {detail === "code" && kept && <CodePage />}
-        {detail === "duress" && kept && <DuressPage />}
         {detail === "notifications" && <NotificationsPage />}
         {detail === "handle" && <HandlePage />}
         {detail === "password" && <PasswordMenu />}

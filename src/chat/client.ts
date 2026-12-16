@@ -309,9 +309,13 @@ export const onPasswordSignIn = (hooks: typeof s.password): void => {
 export const enrollTicket = (): string | null => s.enrollTicket;
 /** A call of the sign-in with a code: no session is needed, and a 401 is about the code, not about a session. */
 export const unlockRequest = <T>(path: string, body: unknown): Promise<T> => api().request<T>("POST", path, body, { keepSession: true });
-export async function enrollDevice(make: () => Promise<{ signKey: string; verifier: string; duressVerifier: string; days: number }>, password?: string, onProgress?: OnProgress): Promise<{ deviceId: string; share: string; expiresAt: number }> {
+/** What lets a registration for a code be made, besides the sign-in's ticket: the password, or a proof of it from `proveForDevice`. */
+export type EnrollBy = { password: string } | { proof: string };
+/** Has the server check the account password for setting the codes. The proof is good once, for two minutes. */
+export const proveForDevice = (password: string, onProgress?: OnProgress): Promise<string> => stepUp(password, "device", onProgress);
+export async function enrollDevice(make: () => Promise<{ signKey: string; verifier: string; duressVerifier: string; days: number }>, by?: EnrollBy, onProgress?: OnProgress): Promise<{ deviceId: string; share: string; expiresAt: number }> {
   let allow: { proof: string } | { enrollTicket: string };
-  if (password !== undefined) allow = { proof: await stepUp(password, "device", onProgress) };
+  if (by) allow = "proof" in by ? { proof: by.proof } : { proof: await stepUp(by.password, "device", onProgress) };
   else if (s.enrollTicket) allow = { enrollTicket: s.enrollTicket };
   else throw new ApiError(400, "pow_invalid");
   // Only now, with the password proved or a ticket at hand: making the body may replace the keys of the registration there is.

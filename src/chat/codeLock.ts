@@ -10,7 +10,7 @@ import { randomBytes } from "../lib/crypto/secrets";
 import { utf8 } from "../lib/crypto/aead";
 import { create } from "zustand";
 import { lockAdmin } from "./adminLock";
-import { enrollDevice, logout, masterKey, onPasswordSignIn, onSignInGone, removeDevice, resume, unlockRequest, type OnProgress, type SessionPayload } from "./client";
+import { enrollDevice, logout, masterKey, onPasswordSignIn, onSignInGone, removeDevice, resume, unlockRequest, type EnrollBy, type OnProgress, type SessionPayload } from "./client";
 import { readStored, writeStored, type Stored } from "./codeStore";
 import { fromB64, toB64 } from "./crypto/b64";
 import { ApiError } from "./net/api";
@@ -138,10 +138,10 @@ export function derSignature(raw: Uint8Array): Uint8Array {
 }
 
 /**
- * Registers this tab. It takes the ticket of the password sign-in that just happened or, without one, the password again.
+ * Registers this browser. It takes the ticket of the password sign-in that just happened or, given `by`, the password or a proof of it.
  * `duress` null: the server gets a random value of the same shape.
  */
-export async function enroll(code: string, duress: string | null, days: Days, password?: string, onProgress?: OnProgress): Promise<void> {
+export async function enroll(code: string, duress: string | null, days: Days, by?: EnrollBy, onProgress?: OnProgress): Promise<void> {
   const mk = masterKey();
   const userId = useChat.getState().me?.userId;
   if (!mk || !userId) throw new ApiError(401, "unauthorized");
@@ -154,7 +154,7 @@ export async function enroll(code: string, duress: string | null, days: Days, pa
     const salt = randomBytes(16);
     const verifier = await valueOf(code, salt, hmac);
     const duressVerifier = duress ? await valueOf(duress, salt, hmac) : toB64(randomBytes(32));
-    const r = await enrollDevice(async () => ({ signKey, verifier, duressVerifier, days }), password, onProgress);
+    const r = await enrollDevice(async () => ({ signKey, verifier, duressVerifier, days }), by, onProgress);
     const box = await boxUp(r.share, outer, mk);
     // Signed out while this was under way (idle, a sign-in elsewhere): there is nothing to keep.
     if (useChat.getState().phase !== "ready") throw new ApiError(401, "unauthorized");
