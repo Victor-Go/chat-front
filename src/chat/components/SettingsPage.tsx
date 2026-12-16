@@ -10,6 +10,7 @@ import { useChat } from "../store";
 import { remove as removeCode, useCodeLock } from "../codeLock";
 import { CodeSetup } from "./CodeLock";
 import { useLang } from "../useChat";
+import { WEB_VERSION } from "../version";
 import { badPasswordChars, checkHandle, checkPassword } from "../validation";
 import { HandleField } from "./HandleField";
 import { CheckRow, ErrorBanner, FormRow, Group, Icon, Page, Row, SwitchRow } from "./ios";
@@ -197,7 +198,7 @@ function ConnectionPage() {
       {info && <Row title="API" value={`${info.rttMs} ms`} />}
       {info && <Row title={a.manage.version} value={`${info.health.server.version} (${info.health.server.commit})`} />}
       {info && <Row title={a.region} value={info.health.server.region} />}
-      <Row title={a.frontend} value={__CHAT_COMMIT__} />
+      <Row title={a.frontend} value={`${WEB_VERSION} (${__CHAT_COMMIT__})`} />
     </Group>
   );
 }

@@ -1,4 +1,11 @@
 import { probePool } from "./health";
+import { WEB_VERSION } from "../version";
+
+let version = WEB_VERSION;
+/** For a host that is not the web page (the Android app): the version its requests carry. */
+export const setClientVersion = (v: string): void => {
+  version = v;
+};
 
 /** Error codes of protocol section 3, plus two the client makes up for failures before any reply. */
 export type ErrorCode =
@@ -100,6 +107,7 @@ export class Api {
         referrerPolicy: "no-referrer",
         signal: controller.signal,
         headers: {
+          "x-chat-version": version,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
           ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
         },
@@ -138,7 +146,7 @@ export class Api {
         cache: "no-store",
         referrerPolicy: "no-referrer",
         keepalive: true,
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        headers: { "x-chat-version": version, "content-type": "application/json", authorization: `Bearer ${token}` },
         body: "{}",
       }).catch(() => {});
     } catch {
