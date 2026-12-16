@@ -29,12 +29,12 @@ describe("static source guard for src/chat", () => {
     expect(files.length).toBeGreaterThan(5);
   });
 
-  it("stores nothing but the registration for a code (codeStore.ts): no cookies, web storage, other IndexedDB, caches, service workers or history state", () => {
+  it("stores nothing but the registration for a code (codeStore.ts) and the encrypted local data (lockbox/idb.ts): no cookies, web storage, other IndexedDB, caches, service workers or history state", () => {
     // route.ts alone may call pushState / replaceState: every screen has an address so the back gesture works. Only an opaque key and a
     // depth go into the entry; the session lives in memory, and moving between addresses never reloads the page.
     const hits = files.flatMap((f) =>
       findForbidden(readFileSync(f, "utf8"))
-        .filter((label) => !NETWORK.has(label) && !((label === "replaceState" || label === "pushState") && f === join(chatDir, "route.ts")) && !(label === "indexedDB" && f === join(chatDir, "codeStore.ts")))
+        .filter((label) => !NETWORK.has(label) && !((label === "replaceState" || label === "pushState") && f === join(chatDir, "route.ts")) && !(label === "indexedDB" && (f === join(chatDir, "codeStore.ts") || f === join(chatDir, "lockbox", "idb.ts"))))
         .map((h) => `${relative(srcDir, f)}: ${h}`),
     );
     expect(hits).toEqual([]);
