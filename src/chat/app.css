@@ -855,6 +855,14 @@ html[data-covered] #root {
   user-select: none;
 }
 
+/* The page inside WeChat: the only thing shown, on the page's own background (no blur, no tap-to-lift). */
+.ch-outside {
+  background: var(--ch-bg);
+  backdrop-filter: none;
+  cursor: default;
+  padding: 24px;
+}
+
 .ch-cover {
   position: fixed;
   inset: 0;
