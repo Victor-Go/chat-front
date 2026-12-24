@@ -43,8 +43,8 @@ describe("clientInfo", () => {
 
 describe("the sign-in records on a person's page", () => {
   const user = { userId: "u2", handle: "bob", role: "user", title: "", createdAt: 1, lastLoginAt: 1, lastActiveAt: 1, loginCount: 1, failedCount: 0, suspended: false, contactsBlocked: false };
-  const open = async (ips: unknown[]) => {
-    answers.users = [{ ...user, ips }];
+  const open = async (ips: unknown[], more: object = {}) => {
+    answers.users = [{ ...user, ips, ...more }];
     go(PATH.managementPage("users"));
     await new Promise((r) => setTimeout(r, 50)); // leaving a page of the previous test goes back through the history, which takes a moment
     render(<ManagementPage />);
@@ -66,6 +66,13 @@ describe("the sign-in records on a person's page", () => {
     fireEvent.click(screen.getByText("10.0.0.1"));
     expect(screen.getByText(CHROME)).toBeTruthy();
     expect(screen.getByText("1920x1080 · DE")).toBeTruthy();
+  });
+
+  it("shows the latest unlock apart from the sign-ins", async () => {
+    await open([{ ip: "10.0.0.1", at: 1 }], { lastUnlock: { ip: "10.0.0.2", at: 2, type: "web", version: "1.9.2" } });
+    expect(screen.getByText("Latest unlock")).toBeTruthy();
+    expect(screen.getByText("10.0.0.2")).toBeTruthy();
+    expect(screen.getByText("10.0.0.1")).toBeTruthy();
   });
 
   it("shows the phone's system and model", async () => {
