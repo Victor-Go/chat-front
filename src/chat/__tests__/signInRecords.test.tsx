@@ -46,7 +46,7 @@ describe("the sign-in records on a person's page", () => {
   const open = async (ips: unknown[], more: object = {}) => {
     answers.users = [{ ...user, ips, ...more }];
     go(PATH.managementPage("users"));
-    await new Promise((r) => setTimeout(r, 50)); // leaving a page of the previous test goes back through the history, which takes a moment
+    await new Promise((r) => setTimeout(r, 300)); // leaving a page of the previous test goes back through the history, which takes a moment
     render(<ManagementPage />);
     fireEvent.click(await screen.findByText("@bob"));
     await screen.findByText("Sign-in records");
