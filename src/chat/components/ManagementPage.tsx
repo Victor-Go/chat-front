@@ -31,6 +31,8 @@ interface AdminUser {
   lastLoginAt: number;
   lastActiveAt: number;
   ips: SignIn[];
+  /** The latest unlock with a code; absent when there has been none. */
+  lastUnlock?: SignIn;
   loginCount: number;
   /** The code name (protocol 13b); "" when there is none. */
   alias?: string;
@@ -448,6 +450,9 @@ function UserView({ user, go }: { user: AdminUser; go: (v: View) => void }) {
         <Row title={a.manage.state} value={user.duressLocked ? <span className="ios-destructive">{a.manage.duressTag}</span> : user.suspended ? a.manage.suspendedState : a.manage.activeState} />
       </Group>
       {user.duressLocked && <ErrorBanner>{a.manage.duressNote}</ErrorBanner>}
+      <Group header={a.manage.lastUnlock}>
+        {user.lastUnlock ? <SignInRow key={signInKey(user.lastUnlock)} record={user.lastUnlock} /> : <Row title="–" />}
+      </Group>
       <Group header={a.manage.ips}>
         {user.ips.length === 0 && <Row title="–" />}
         {user.ips.map((x) => (
