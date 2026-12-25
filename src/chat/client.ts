@@ -28,6 +28,7 @@ import { Keeper, type ChatRow, type Kept, type KeptMessage, type Plan, type Vaul
 import { fitsServer } from "./voice";
 import { canDelete, deletionOff, moderatesGroup, planDeleteBatches } from "./selection";
 import { playVoice, stopVoice, stopVoiceIf } from "./voicePlayer";
+import { registerCalls, tellTakeover, warnIfCallElsewhere } from "./tabCall";
 import { Cancelled, cancelWork, solveInWorkers } from "./workers/client";
 import type { Challenge } from "./workers/solve";
 
@@ -235,6 +236,7 @@ export async function register(handle: string, password: string, inviteCode: str
 }
 
 export async function login(handle: string, password: string, onProgress: OnProgress): Promise<void> {
+  await warnIfCallElsewhere();
   const flow = new PasswordFlow(password);
   let kek: Uint8Array | null = null;
   try {
@@ -248,6 +250,7 @@ export async function login(handle: string, password: string, onProgress: OnProg
     if (!done) throw wrongPassword();
     kek = done.kek;
     onProgress({ step: "server" });
+    tellTakeover(); // this sign-in ends the session of another tab of the browser
     const session = await api().post<SessionPayload>("/auth/login/finish", { loginId: start.loginId, finishLoginRequest: done.finishLoginRequest, keepDevice: s.password.deviceToKeep(), client: clientInfo() });
     const mk = await unwrapMasterKey(session.wrappedMK, kek);
     s.password.signedIn();
@@ -1087,6 +1090,8 @@ async function toMsg(w: WireMessage, mine: boolean): Promise<Msg> {
     try {
       const p = await decryptMessage(key, epochs(), w.ct, binding);
       payload = p.k === "text" ? { ...p, text: stripControls(p.text) } : p;
+      // The caller's record of a call that is still on here: its `end` did not reach me, and this does.
+      if (!mine && p.k === "call" && p.call.id) callFlow.onRecord(w.senderId, p.call.id);
     } catch {
       lost = "unverified";
     }
@@ -1939,10 +1944,10 @@ const callFlow = createCallFlow({
   touch,
   ring: (on) => (on ? startRinging() : stopRinging()),
   ringback: (on) => (on ? startRingback() : stopRingback()),
-  record: (userId, outcome, sec) => {
+  record: (userId, outcome, sec, callId) => {
     // The record goes to the chat with this person; a failure to send it shows as a failed message there, like any other.
     const conv = useChat.getState().contacts.find((c) => c.userId === userId)?.convId;
-    if (conv) void sendPlain(conv, { k: "call", call: { outcome, sec }, sentAt: Date.now() }).catch(() => {});
+    if (conv) void sendPlain(conv, { k: "call", call: { outcome, sec, id: callId }, sentAt: Date.now() }).catch(() => {});
   },
   notify: notifyCall,
   isContact: (userId) => useChat.getState().contacts.some((c) => c.userId === userId && !c.deleted),
@@ -1967,6 +1972,7 @@ export const endCallForAll = (): void => callFlow.endForAll();
 export const setCallMuted = (muted: boolean): void => callFlow.setMuted(muted);
 /** Is a call going on? The idle timer does not sign anybody out in the middle of one. */
 export const callInProgress = (): boolean => callFlow.busy();
+registerCalls(callInProgress, hangUpCall);
 
 /** How long a "people" notice waits, at most, before the page reads names again (spreads the reads of a whole group). */
 const PEOPLE_JITTER_MS = 3000;

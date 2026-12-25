@@ -601,6 +601,7 @@ const zh = {
   },
   /** What a refusal means when the server says why ("code:reason"); without a reason, or an unknown one, the text of the code is used. */
   errorReasons: {
+    "conflict:call_elsewhere": "这个浏览器的另一个页面正在通话。现在登录会挂断它,确定的话请再试一次。",
     "conflict:already_contacts": "你们已经是联系人了。",
     "conflict:request_pending": "他们之间已经有一个等待处理的联系人申请。",
     "conflict:card_exists": "这位接收人已经有一张这个人的有效名片。",
@@ -1279,6 +1280,7 @@ const en: AppMessages = {
   },
   /** What a refusal means when the server says why ("code:reason"); without a reason, or an unknown one, the text of the code is used. */
   errorReasons: {
+    "conflict:call_elsewhere": "Another page of this browser is on a call. Signing in now ends it; if you mean to, try again.",
     "conflict:already_contacts": "You are already contacts.",
     "conflict:request_pending": "A contact request between them is already waiting.",
     "conflict:card_exists": "This recipient already has an active card of that person.",

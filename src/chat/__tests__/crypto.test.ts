@@ -21,6 +21,16 @@ describe("messages", () => {
     expect((await decryptMessage(key, epochs, v.ct, binding)).k).toBe("voice");
   });
 
+  it("round-trips a call record with the id of its call, and drops an id that cannot be one", async () => {
+    const rec = { k: "call", call: { outcome: "answered", sec: 61, id: "call-1" }, sentAt: 7 } as const;
+    const a = await encryptMessage(key, epochs, rec, binding);
+    expect(await decryptMessage(key, epochs, a.ct, binding)).toEqual(rec);
+    const old = await encryptMessage(key, epochs, { k: "call", call: { outcome: "answered", sec: 61 }, sentAt: 7 }, binding);
+    expect(await decryptMessage(key, epochs, old.ct, binding)).toEqual({ k: "call", call: { outcome: "answered", sec: 61 }, sentAt: 7 });
+    const bad = await encryptMessage(key, epochs, { k: "call", call: { outcome: "answered", sec: 61, id: "x".repeat(200) }, sentAt: 7 }, binding);
+    expect(await decryptMessage(key, epochs, bad.ct, binding)).toEqual({ k: "call", call: { outcome: "answered", sec: 61 }, sentAt: 7 });
+  });
+
   it("uses a fresh salt and nonce every time", async () => {
     const a = await encryptMessage(key, epochs, { k: "text", text: "same", sentAt: 1 }, binding);
     const b = await encryptMessage(key, epochs, { k: "text", text: "same", sentAt: 1 }, binding);
