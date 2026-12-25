@@ -49,6 +49,7 @@ function setup(over: Partial<CallDeps> = {}) {
   const rings: boolean[] = [];
   const backs: boolean[] = [];
   const records: [string, CallOutcome, number][] = [];
+  const recordIds: string[] = [];
   const peers: FakePeer[] = [];
   const mics: { t: ReturnType<typeof track> }[] = [];
   const touches = { n: 0 };
@@ -71,7 +72,7 @@ function setup(over: Partial<CallDeps> = {}) {
     touch: () => void touches.n++,
     ring: (on) => rings.push(on),
     ringback: (on) => backs.push(on),
-    record: (userId, outcome, sec) => records.push([userId, outcome, sec]),
+    record: (userId, outcome, sec, callId) => (records.push([userId, outcome, sec]), recordIds.push(callId)),
     notify: () => {},
     isContact: (id) => id === "bob",
     myId: () => "alice",
@@ -81,7 +82,7 @@ function setup(over: Partial<CallDeps> = {}) {
     ...over,
   };
   const flow = createCallFlow(deps);
-  return { flow, sent, views, rings, backs, records, peers, mics, touches, clock, last: () => views[views.length - 1] };
+  return { flow, sent, views, rings, backs, records, recordIds, peers, mics, touches, clock, last: () => views[views.length - 1] };
 }
 const calls = (sent: Frame[], op: string) => sent.filter((f) => f.t === "call" && f.op === op);
 
@@ -289,6 +290,15 @@ describe("the call record (written by the caller, once, when a call that rang en
     expect(t.records).toEqual([["bob", "noanswer", 0]]);
   });
 
+  it("every record carries the id of its call", async () => {
+    const t = setup();
+    await t.flow.start("bob");
+    t.flow.onFrame({ t: "call", id: "call1", from: "bob", op: "answer", data: "ANS" });
+    t.peers[0].ev.onConnected();
+    t.flow.hangUp();
+    expect(t.recordIds).toEqual(["call1"]);
+  });
+
   it("signing out leaves no record, and the callee never writes one", async () => {
     const t = setup();
     await t.flow.start("bob");
@@ -469,5 +479,48 @@ describe("a browser that cannot make calls", () => {
     expect(t.rings).toEqual([]);
     expect(t.sent).toEqual([]);
     expect(t.flow.busy()).toBe(false);
+  });
+});
+
+describe("a record that reaches the callee while the call is still on there", () => {
+  const connected = async (id = "in1") => {
+    const t = setup();
+    t.flow.onFrame({ t: "call", id, from: "bob", op: "invite", data: "O" });
+    await t.flow.answer();
+    t.peers[0].ev.onConnected();
+    return t;
+  };
+
+  it("ends the call when its `end` was lost: the caller's record of this very call is enough", async () => {
+    const t = await connected();
+    t.flow.onRecord("bob", "in1");
+    expect(t.flow.busy()).toBe(false);
+    expect(t.last()).toMatchObject({ phase: "ended", reason: "ended" });
+    expect(t.peers[0].closed).toBe(true);
+  });
+
+  it("does nothing for the record of another call, an older one that came late, or one without an id", async () => {
+    const t = await connected("in2");
+    t.flow.onRecord("bob", "in1");
+    t.flow.onRecord("bob", "");
+    expect(t.flow.busy()).toBe(true);
+    expect(t.last()).toMatchObject({ phase: "active" });
+  });
+
+  it("does nothing for a record from somebody who is not in the call, or when there is no call", async () => {
+    const t = await connected();
+    t.flow.onRecord("mallory", "in1");
+    expect(t.flow.busy()).toBe(true);
+    const idle = setup();
+    idle.flow.onRecord("bob", "in1");
+    expect(idle.views).toEqual([]);
+  });
+
+  it("a call that is still ringing is a missed one", () => {
+    const t = setup();
+    t.flow.onFrame({ t: "call", id: "in1", from: "bob", op: "invite", data: "O" });
+    t.flow.onRecord("bob", "in1");
+    expect(t.flow.busy()).toBe(false);
+    expect(t.last()).toMatchObject({ reason: "missed" });
   });
 });

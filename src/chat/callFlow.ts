@@ -44,7 +44,7 @@ export interface CallDeps {
   /** The ringback tone the caller hears while the other end rings (and the same while nobody answers). */
   ringback: (on: boolean) => void;
   /** Leaves the call record in the chat with this person: written by whoever rang them, once, when that person's part of the call has ended. */
-  record: (userId: string, outcome: CallOutcome, sec: number) => void;
+  record: (userId: string, outcome: CallOutcome, sec: number, callId: string) => void;
   /** Tells the person about an incoming call when the page is not being looked at. */
   notify: (userId: string) => void;
   /** Is this person one of my contacts? Calls from anybody else are ignored. */
@@ -265,12 +265,13 @@ export function createCallFlow(d: CallDeps) {
    * The record of one person I rang, written once: answered (with the seconds from the moment the audio of that pair came up), or what `fallback` says
    * it was while they had not answered, or failed (they answered but the audio never came up).
    */
-  function recordMember(m: Member, fallback?: "noanswer" | "cancelled" | "declined"): void {
+  function recordMember(c: Current, m: Member, fallback?: "noanswer" | "cancelled" | "declined"): void {
     if (!m.invited || m.recorded) return;
     m.recorded = true;
-    if (m.connectedAt !== null) d.record(m.userId, "answered", Math.max(0, Math.floor((d.now() - m.connectedAt) / 1000)));
-    else if (fallback) d.record(m.userId, fallback, 0);
-    else if (m.state === "connecting" || m.state === "failed") d.record(m.userId, "failed", 0);
+    const id = c.view.id;
+    if (m.connectedAt !== null) d.record(m.userId, "answered", Math.max(0, Math.floor((d.now() - m.connectedAt) / 1000)), id);
+    else if (fallback) d.record(m.userId, fallback, 0, id);
+    else if (m.state === "connecting" || m.state === "failed") d.record(m.userId, "failed", 0, id);
   }
 
   /**
@@ -289,7 +290,7 @@ export function createCallFlow(d: CallDeps) {
     d.ring(false);
     d.ringback(false);
     for (const m of c.members.values()) {
-      if (!opts.silent) recordMember(m, opts.record);
+      if (!opts.silent) recordMember(c, m, opts.record);
       teardown(m);
     }
     c.capture?.stop();
@@ -332,7 +333,7 @@ export function createCallFlow(d: CallDeps) {
   function dropMember(c: Current, m: Member, why: Why, refusedAs?: CallReason): void {
     if (cur !== c || c.members.get(m.userId) !== m) return;
     c.members.delete(m.userId);
-    if (why !== "refused") recordMember(m, why === "noanswer" || why === "declined" ? why : undefined);
+    if (why !== "refused") recordMember(c, m, why === "noanswer" || why === "declined" ? why : undefined);
     teardown(m);
     if (!anyoneLeft(c)) {
       // Those who are left (only people the path to whom failed) leave their records now; when nobody is, they were written as each one left.
@@ -340,6 +341,13 @@ export function createCallFlow(d: CallDeps) {
       finish(why === "refused" ? (refusedAs ?? "failed") : failedLeft ? "failed" : LAST[why], { silent: c.members.size === 0 });
     }
     else show();
+  }
+
+  /** The other person's part of the call is over (their `end`, or the record they left of it). */
+  function peerEnded(c: Current, m: Member, from: string): void {
+    if (m.state === "ringing" && m.invited) dropMember(c, m, "noanswer"); // an `end` before they answered is a call that was not taken up
+    else if (c.view.dir === "in" && c.view.phase === "ringing" && from === c.inviter) finish("missed"); // they gave up while I was deciding
+    else dropMember(c, m, "ended");
   }
 
   /** The path to one person could not be made in time. The call goes on with the others; this person stays on the screen as not connected. */
@@ -795,7 +803,7 @@ export function createCallFlow(d: CallDeps) {
       for (const other of c.members.values()) sendTo(c, other.userId, "remove", userId);
       sendTo(c, userId, "end"); // a client that does not know `remove` leaves on this
       c.removed.add(userId);
-      if (m.state === "ringing") recordMember(m, "cancelled");
+      if (m.state === "ringing") recordMember(c, m, "cancelled");
       dropMember(c, m, "ended");
     },
 
@@ -812,6 +820,17 @@ export function createCallFlow(d: CallDeps) {
       for (const m of cur.members.values()) m.peer?.setMuted(muted);
       for (const t of cur.mic?.getAudioTracks() ?? []) t.enabled = !muted;
       patchView({ muted });
+    },
+
+    /**
+     * The record of a call, as it reached me from `from`. A caller that ended its side wrote it; if its `end` was lost (its network was gone just then), this is
+     * what lets me see that the call is over. Only a record of the very call that is on counts: an older one, which may arrive late, changes nothing.
+     */
+    onRecord(from: string, callId: string): void {
+      const c = cur;
+      if (!c || !callId || c.view.id !== callId || c.removed.has(from)) return;
+      const m = c.members.get(from);
+      if (m) peerEnded(c, m, from);
     },
 
     /** Drops the call without telling anybody (the person signed out, the socket is gone). */
@@ -1041,11 +1060,7 @@ export function createCallFlow(d: CallDeps) {
       } else if (op === "decline") {
         // The callee refused while it rang: that ring ends now and the record says it was declined.
         if (m.invited && m.state === "ringing") dropMember(c, m, "declined");
-      } else if (op === "end") {
-        if (m.state === "ringing" && m.invited) dropMember(c, m, "noanswer"); // an `end` before they answered is a call that was not taken up
-        else if (c.view.dir === "in" && c.view.phase === "ringing" && from === c.inviter) finish("missed"); // they gave up while I was deciding
-        else dropMember(c, m, "ended");
-      }
+      } else if (op === "end") peerEnded(c, m, from);
     },
   };
   return api;

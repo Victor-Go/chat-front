@@ -52,6 +52,22 @@ vi.mock("../client", () => ({
     return answer();
   },
 }));
+let callElsewhere = false;
+let warned = false;
+vi.mock("../tabCall", async () => {
+  const { ApiError: Err } = await import("../net/api");
+  return {
+    tellTakeover: () => {},
+    // The same rule as the real one: said once, the same attempt goes through the second time.
+    warnIfCallElsewhere: async () => {
+      if (callElsewhere && !warned) {
+        warned = true;
+        throw new Err(0, "conflict", { reason: "call_elsewhere" });
+      }
+      warned = false;
+    },
+  };
+});
 vi.mock("../workers/client", () => ({
   solveInWorkers: async () => {
     calls.push({ path: "solved", body: {} });
@@ -94,6 +110,18 @@ describe("sign-in with a short code", () => {
     const message = Buffer.from(`chat-unlock-v1\ndev1\npow1\n${body.attemptId}\n${body.verifier}`);
     expect(verify("sha256", message, { key: Buffer.from(fromB64(enrolled.signKey as string)), format: "der", type: "spki" }, Buffer.from(fromB64(body.signature as string)))).toBe(true);
     expect(resumed).toEqual(mk);
+  });
+
+  it("says so first when another tab is on a call, and sends nothing until the same code is tried again", async () => {
+    answer = () => ({ k: "ok", share, session: {} });
+    callElsewhere = true;
+    const first = await unlock("482915", {});
+    expect(first).toMatchObject({ kind: "retry" });
+    expect((first as { error: ApiError }).error.extra.reason).toBe("call_elsewhere");
+    expect(sent()).toEqual([]);
+    expect(await unlock(null, {})).toEqual({ kind: "ok" });
+    expect(sent()).toHaveLength(1);
+    callElsewhere = false;
   });
 
   it("does not open the box with another share", async () => {
