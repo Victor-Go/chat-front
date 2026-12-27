@@ -164,7 +164,7 @@ describe("adding a person to a call I am in", () => {
     const t = await inCallWithBob();
     await t.flow.add("carol");
     await vi.advanceTimersByTimeAsync(RING_MS + 1);
-    expect(ops(t)).toEqual(["invite:carol", "end:carol"]);
+    expect(ops(t)).toEqual(["invite:carol", "end:carol", "summary:carol"]);
     expect(t.records).toEqual([["carol", "noanswer", 0]]);
     expect(t.last()).toMatchObject({ phase: "active" });
   });
@@ -207,7 +207,7 @@ describe("adding a person to a call I am in", () => {
     t.sent.length = 0;
     t.clock.now += 61_000;
     t.flow.hangUp();
-    expect(ops(t).sort()).toEqual(["end:bob", "end:carol"]);
+    expect(ops(t).sort()).toEqual(["end:bob", "end:carol", "summary:bob", "summary:carol"]);
     expect(t.records).toEqual([
       ["bob", "answered", 61],
       ["carol", "cancelled", 0],
@@ -240,7 +240,7 @@ describe("a person who is in the call leaves", () => {
     t.flow.onFrame(t.frame("answer", "carol", { data: "ANS" }));
     t.sent.length = 0;
     t.peers[1].ev.onFailed();
-    expect(ops(t)).toEqual(["end:carol"]);
+    expect(ops(t)).toEqual(["end:carol", "summary:carol"]);
     expect(t.records).toEqual([["carol", "failed", 0]]);
     expect(t.last()).toMatchObject({ phase: "active" });
   });
@@ -391,7 +391,7 @@ describe("the host", () => {
     const t = await withBobAndCarol();
     expect(t.last()?.host).toBe(true);
     t.flow.remove("carol");
-    expect(ops(t)).toEqual(["remove:bob", "remove:carol", "end:carol"]);
+    expect(ops(t)).toEqual(["remove:bob", "remove:carol", "end:carol", "summary:carol"]);
     expect(t.sent[0].data).toBe("carol");
     t.flow.onFrame(t.frame("join", "carol"));
     expect(Object.keys(t.states())).toEqual(["bob"]);
@@ -404,7 +404,7 @@ describe("the host", () => {
   it("ends the call for everybody", async () => {
     const t = await withBobAndCarol();
     t.flow.endForAll();
-    expect(ops(t)).toEqual(["remove:bob", "remove:carol", "end:bob", "end:carol"]);
+    expect(ops(t)).toEqual(["remove:bob", "remove:carol", "end:bob", "end:carol", "summary:bob", "summary:carol"]);
     expect(t.flow.busy()).toBe(false);
   });
 
