@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Pause, Play } from "lucide-react";
-import { ApiError, favoriteFullImageUrl, favoriteImageUrl, playFavoriteVoice } from "../client";
+import { Download, FileText, Pause, Play } from "lucide-react";
+import { ApiError, favoriteFileBytes, favoriteFullImageUrl, favoriteImageUrl, playFavoriteVoice } from "../client";
+import { formatBytes } from "../format";
 import { errorOf } from "../i18nApp";
+import { saveFile } from "../saveFile";
 import type { Favorite } from "../store";
 import { useLang } from "../useChat";
 import { ImageViewer, useImageViewer } from "./ImageViewer";
@@ -10,8 +12,8 @@ import { formatDuration } from "../voice";
 import { stopVoice, usePlayingVoice } from "../voicePlayer";
 
 /**
- * The voice message or picture saved with a favourite (protocol 10a). It is downloaded and opened with the favourite's own key when it is
- * shown (a picture) or played (a recording); when it is gone for good it says the same as a destroyed text. A picture is shown as its small preview when it
+ * The voice message, picture or file saved with a favourite (protocol 10a). It is downloaded and opened with the favourite's own key when it is
+ * shown (a picture), played (a recording) or saved (a file); when it is gone for good it says the same as a destroyed text. A picture is shown as its small preview when it
  * has one, and a tap opens it full screen (the whole picture is downloaded then), like a picture in a chat.
  */
 export function FavoriteMedia({ f }: { f: Favorite }) {
@@ -54,6 +56,41 @@ export function FavoriteMedia({ f }: { f: Favorite }) {
       </div>
     ) : (
       <span className="ch-spinner" aria-hidden="true" />
+    );
+  }
+
+  if (f.kind === "file") {
+    const save = async () => {
+      setError(null);
+      setBusy(true);
+      try {
+        const bytes = await favoriteFileBytes(f);
+        if (bytes) await saveFile(f.text ?? "file", bytes);
+        else setGone(true);
+      } catch (e) {
+        setError(e instanceof ApiError ? errorOf(a, e) : a.fileFailed);
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="ch-file">
+        <FileText size={28} className="ch-file-icon" aria-hidden="true" />
+        <span className="ch-file-text">
+          <span className="ch-file-name" title={f.text ?? ""}>
+            {f.text}
+          </span>
+          <span className="ch-file-size">{formatBytes(f.size ?? 0)}</span>
+        </span>
+        <button type="button" className="ch-voice-btn" aria-label={a.fileDownload} aria-busy={busy} disabled={busy} onClick={() => void save()}>
+          {busy ? <span className="ch-spinner ch-spinner-sm" aria-hidden="true" /> : <Download size={18} />}
+        </button>
+        {error && (
+          <span className="ch-bad ch-hint" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
     );
   }
 

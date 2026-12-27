@@ -18,7 +18,7 @@ describe("the monthly usage on the Me page", () => {
     useChat.setState({ usage: { used: 12, limit: 30000, resetAt: 0, fileBytes: 2_500_000, fileLimit: 100_000_000 } });
     render(<MePage />);
     expect(screen.getByText("Messages sent this month")).toBeTruthy();
-    expect(screen.getByText("Voice and pictures sent this month")).toBeTruthy();
+    expect(screen.getByText("Voice, pictures and files sent this month")).toBeTruthy();
     expect(screen.getByText("2.5 MB / 100 MB")).toBeTruthy();
   });
 
@@ -28,6 +28,6 @@ describe("the monthly usage on the Me page", () => {
     expect(screen.getByText("0 B (no limit)")).toBeTruthy();
     useChat.setState({ filesOff: true });
     rerender(<MePage />);
-    expect(screen.queryByText("Voice and pictures sent this month")).toBeNull();
+    expect(screen.queryByText("Voice, pictures and files sent this month")).toBeNull();
   });
 });

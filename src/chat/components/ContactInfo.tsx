@@ -21,7 +21,7 @@ export function ContactInfo({ contact, onClose }: { contact: Contact; onClose: (
   const [confirming, setConfirming] = useState(false);
   // What the deletion takes with it: the favourites made from this chat (a note has no chat and stays).
   const favs = useChat((st) => st.favorites).filter((f) => f.conv === contact.convId);
-  const favFiles = favs.filter((f) => f.kind === "voice" || f.kind === "image").length;
+  const favFiles = favs.filter((f) => f.kind === "voice" || f.kind === "image" || f.kind === "file").length;
   const canSendCard = useCan("cards");
   const canAlias = useCan("users.manage") && contact.role !== "admin" && !contact.deleted;
   const [nick, setNick] = useState(contact.nick ?? "");

@@ -48,7 +48,7 @@ describe("removing a contact from the chat", () => {
     render(<Conversation />);
     fireEvent.click(screen.getByLabelText("联系人信息"));
     fireEvent.click(screen.getByText("删除联系人"));
-    expect(screen.getByText((t) => t.includes("你从这个聊天收藏的 1 条内容会被一并删除(其中 1 条是随收藏保存的语音或图片文件)"))).toBeTruthy();
+    expect(screen.getByText((t) => t.includes("你从这个聊天收藏的 1 条内容会被一并删除(其中 1 条是随收藏保存的语音、图片或文件)"))).toBeTruthy();
     fireEvent.click(screen.getAllByText("删除联系人").at(-1)!);
     await waitFor(() => expect(removeContact).toHaveBeenCalledWith("peer"));
   });

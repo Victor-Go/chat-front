@@ -1,8 +1,11 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Eye, Image as ImageIcon, Info, Mic, Phone, Plus, Send, ShieldAlert, ShieldOff, Smile, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Eye, FileText, Image as ImageIcon, Info, Mic, Paperclip, Phone, Plus, Send, ShieldAlert, ShieldOff, Smile, Star, Trash2 } from "lucide-react";
 import { PATH, go } from "../route";
-import { ApiError, addFavorite, deleteMessages, loadOlder, removeFavorite, resendMessage, sendImage, sendText, startCall } from "../client";
+import { ApiError, addFavorite, deleteMessages, loadOlder, removeFavorite, resendMessage, sendFile, sendImage, sendText, startCall } from "../client";
 import { ImageError, isPicture } from "../image";
+import { fitsFile } from "../attach";
+import { formatBytes } from "../format";
+import { FileBubble } from "./FileBubble";
 import { voiceSupported } from "../voice";
 import { errorOf } from "../i18nApp";
 import { deliveryOf } from "../delivery";
@@ -25,8 +28,8 @@ import { ImageBubble } from "./ImageBubble";
 import { ImageViewer, useImageViewer } from "./ImageViewer";
 import { VoiceBubble } from "./VoiceBubble";
 import { VoiceComposer } from "./VoiceComposer";
+import { EMOJIS } from "../emoji";
 
-const EMOJIS = ["👌", "👍", "🤝", "❤️", "😄", "😁", "😆", "😅", "🤣", "😂", "😉", "😊", "😇", "🥲", "😛", "😝", "🫢", "🫣", "🤫", "🤐", "🥺", "🥹", "😭", "😱", "😖", "😣", "😞", "😓", "😫"];
 
 /** Links and @mentions of group members in one piece of text (as buttons and spans, never as markup). */
 function Inline({ text, handles, me, onLink }: { text: string; handles: string[]; me: string; onLink: (href: string) => void }) {
@@ -88,11 +91,6 @@ function MessageText(props: { text: string; handles: string[]; me: string; onLin
   );
 }
 
-/** The text box keeps room for this many characters; when the buttons would leave less, they fold into the "+" panel. */
-const INPUT_MIN_CHARS = 15;
-/** What the full row needs besides the text box: 3 gaps of 8 px, the microphone, picture, emoji and send buttons (44 px each) and the gap of 6 px between the last two. */
-const COMPOSER_FIXED_PX = 3 * 8 + 4 * 44 + 6;
-
 /** Holding a message this long on a phone starts selecting. */
 const HOLD_MS = 1000;
 /** The side-by-side layout (a mouse is the main pointer there); below it is the phone layout. */
@@ -130,21 +128,24 @@ export function Conversation() {
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const nextCaret = useRef<number | null>(null);
-  // The floating panel above the composer: the "+" menu (emoji, picture, voice) or the emoji grid. On a wide composer the emoji button opens the grid directly.
+  // The floating panel above the composer: the "+" menu (picture, file, voice) or the emoji grid, each behind its own button.
   const [panel, setPanel] = useState<"menu" | "emoji" | null>(null);
   const emojiRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const anyFileRef = useRef<HTMLInputElement>(null);
   const micRef = useRef<{ start: () => void } | null>(null);
-  const footerRef = useRef<HTMLElement>(null);
   const [imageBusy, setImageBusy] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
+  // One picture or file is on its way at a time.
+  const attaching = imageBusy || fileBusy;
   const { viewer, open: openViewer, close: closeViewer } = useImageViewer();
-  // A picture pasted or dropped waits here for the user's yes before it is sent.
+  // A picture or a file pasted or dropped waits here for the user's yes before it is sent.
   const [pending, setPending] = useState<File | null>(null);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   useEffect(() => {
-    if (!pending) return setPendingUrl(null);
+    if (!pending || !isPicture(pending)) return setPendingUrl(null);
     const url = URL.createObjectURL(pending);
     setPendingUrl(url);
     return () => URL.revokeObjectURL(url);
@@ -154,25 +155,23 @@ export function Conversation() {
     setDragging(false);
     dragDepth.current = 0;
   }, [activeConv]);
-  // Too narrow for a text box of about 15 characters beside four buttons: keep only "+" and send.
-  const [compact, setCompact] = useState(false);
   const filesOff = useChat((s) => s.filesOff);
   const maxChars = useChat((s) => s.messageMaxChars);
-  // The panel closes on a tap elsewhere, on Escape, and when the chat changes. While a picture is on its way it stays, and closes when that is over.
+  // The panel closes on a tap elsewhere, on Escape, and when the chat changes. While a picture or a file is on its way it stays, and closes when that is over.
   useEffect(() => setPanel(null), [activeConv]);
   useEffect(() => {
     if (!panel) return;
     const away = (e: PointerEvent) => {
-      if (!imageBusy && !emojiRef.current?.contains(e.target as Node)) setPanel(null);
+      if (!attaching && !emojiRef.current?.contains(e.target as Node)) setPanel(null);
     };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !imageBusy && setPanel(null);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !attaching && setPanel(null);
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", esc);
     return () => {
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("keydown", esc);
     };
-  }, [panel, imageBusy]);
+  }, [panel, attaching]);
   const contact = contacts.find((c) => c.convId === activeConv);
   const group = groups.find((g) => g.id === activeConv);
   // The official conversation: the system's messages to me, plain and read-only. No composer, no key, nothing is ever opened.
@@ -183,27 +182,15 @@ export function Conversation() {
 
   // Selecting messages to delete. Only my own sent messages can be picked; the picked set holds sequence numbers.
   const [selecting, setSelecting] = useState(false);
-  // The composer's width decides whether the buttons fit: its content box less the gaps and four 44 px buttons leaves the room for the text box.
   // A muted member's composer is replaced by a line saying so. The server refuses the message anyway (403 "muted"); this only saves the try.
   const ownMute = !!me && !!group && me.role !== "admin" && group.ownerId !== me.userId && (group.mutedUsers ?? []).includes(me.userId);
   const allMute = !!me && !!group && me.role !== "admin" && group.ownerId !== me.userId && !!group.muted;
   // The whole-group mute is named first: it is the reason even for somebody who is also muted on their own.
   const mutedNote = allMute ? a.mutedAllNote : ownMute ? a.mutedNote : null;
-  const composerShown = !selecting && !isOfficial;
   // The composer stays, but empty and disabled, with the reason in the box itself. Whatever was typed before the mute is dropped.
   useEffect(() => {
     if (mutedNote && activeConv) setDraft("");
   }, [mutedNote, activeConv]);
-  useEffect(() => {
-    const el = footerRef.current;
-    if (!composerShown || !el || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(([entry]) => {
-      const fontPx = parseFloat(getComputedStyle(inputRef.current ?? el).fontSize) || 16;
-      setCompact(entry.contentRect.width < COMPOSER_FIXED_PX + Math.ceil(INPUT_MIN_CHARS * fontPx));
-    });
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [composerShown, activeConv]);
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -472,6 +459,14 @@ export function Conversation() {
     }
   });
 
+  // A browser without "field-sizing" does not grow the box by itself: its height follows the text here (the style sheet caps it).
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el || typeof CSS === "undefined" || !CSS.supports || CSS.supports("field-sizing", "content")) return;
+    el.style.height = "auto";
+    if (draft) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`; // the last part: the border
+  }, [draft, activeConv, recording]);
+
   // Alt+S sends the picture from anywhere in its dialog (Enter presses whichever button has the focus).
   const confirmRef = useRef(() => {});
   useEffect(() => {
@@ -573,7 +568,7 @@ export function Conversation() {
 
   // The picture goes out as soon as it is chosen. The panel stays open until it is compressed, uploaded and sent, then closes.
   const onPickImage = async (file: File | undefined) => {
-    if (!file || !activeConv || imageBusy) return;
+    if (!file || !activeConv || attaching) return;
     setFavError(null);
     setImageBusy(true);
     try {
@@ -585,15 +580,53 @@ export function Conversation() {
       setPanel(null);
     }
   };
+  // A file goes out as soon as it is chosen. A picture goes as a picture message, as from the picture button; one this browser cannot
+  // draw, and every other file, goes as it is, and one that is too big for that is refused before it is read.
+  const onPickFile = async (file: File | undefined) => {
+    if (!file || !activeConv || attaching) return;
+    setFavError(null);
+    setFileBusy(true);
+    try {
+      if (isPicture(file)) {
+        try {
+          await sendImage(activeConv, file);
+          return;
+        } catch (e) {
+          if (!(e instanceof ImageError && e.message === "unreadable")) throw e;
+          if (!fitsFile(file.size)) {
+            setFavError(a.imageUnreadable);
+            return;
+          }
+        }
+      }
+      if (!fitsFile(file.size)) {
+        setFavError(file.size > 0 ? a.fileTooBig : a.fileEmpty);
+        return;
+      }
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        setFavError(a.fileUnreadable); // a folder, or a file that is gone
+        return;
+      }
+      await sendFile(activeConv, file.name, bytes);
+    } catch (e) {
+      setFavError(e instanceof ImageError ? a.imageFailed : e instanceof ApiError ? errorOf(a, e) : a.fileFailed);
+    } finally {
+      setFileBusy(false);
+      setPanel(null);
+    }
+  };
   const mediaOn = !filesOff;
   const micOn = mediaOn && voiceSupported();
-  const canDrop = mediaOn && canSend && !selecting && !isOfficial && !imageBusy;
+  const canDrop = mediaOn && canSend && !selecting && !isOfficial && !attaching;
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const firstImage = (files: ArrayLike<File> | undefined): File | undefined => Array.from(files ?? []).find(isPicture);
-  // While dragging only the kinds are known (not the names): a file with no kind at all may still be a picture, so it is let in and checked on drop.
-  const looksLikePicture = (e: React.DragEvent) => {
-    const items = Array.from(e.dataTransfer?.items ?? []).filter((i) => i.kind === "file");
-    return items.length === 0 || items.some((i) => i.type === "" || i.type.startsWith("image/"));
+  const offer = (file: File) => {
+    setFavError(null);
+    if (isPicture(file) || fitsFile(file.size)) setPending(file);
+    else setFavError(file.size > 0 ? a.fileTooBig : a.fileEmpty);
   };
   // Any file dragged over the chat is taken over by the page (never opened by the browser, which would leave the chat); whether it is accepted is decided here.
   const dropHandlers = {
@@ -601,12 +634,12 @@ export function Conversation() {
       if (!hasFiles(e)) return;
       e.preventDefault();
       dragDepth.current++;
-      setDragging(canDrop && looksLikePicture(e));
+      setDragging(canDrop);
     },
     onDragOver: (e: React.DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = canDrop && looksLikePicture(e) ? "copy" : "none";
+      e.dataTransfer.dropEffect = canDrop ? "copy" : "none";
     },
     onDragLeave: (e: React.DragEvent) => {
       if (!hasFiles(e)) return;
@@ -619,15 +652,16 @@ export function Conversation() {
       dragDepth.current = 0;
       setDragging(false);
       if (!canDrop) return;
-      const file = firstImage(e.dataTransfer.files);
-      if (file) setPending(file);
-      else setFavError(a.imageUnreadable); // not a picture: refused, and told so
+      // A picture is taken as a picture (and shrunk); anything else is sent as it is.
+      const file = firstImage(e.dataTransfer.files) ?? e.dataTransfer.files[0];
+      if (file) offer(file);
     },
   };
   const confirmImage = () => {
     const file = pending;
     setPending(null);
-    void onPickImage(file ?? undefined);
+    if (!file) return;
+    void onPickFile(file);
   };
   confirmRef.current = confirmImage;
 
@@ -646,7 +680,7 @@ export function Conversation() {
       <MessagePopup />
       {dragging && (
         <div className="ch-dropzone" aria-hidden="true">
-          {a.imageDropHere}
+          {a.dropHere}
         </div>
       )}
       <header className="ch-conv-head">
@@ -806,6 +840,8 @@ export function Conversation() {
                     <VoiceBubble conv={activeConv} m={m} />
                   ) : m.payload?.k === "call" ? (
                     <CallBubble m={m} />
+                  ) : m.payload?.k === "file" ? (
+                    <FileBubble conv={activeConv} m={m} disabled={selecting} />
                   ) : m.payload?.k === "image" ? (
                     <ImageBubble conv={activeConv} m={m} onOpen={(url, w, h, upgrade) => !selecting && openViewer(url, w, h, upgrade)} />
                   ) : (
@@ -821,7 +857,7 @@ export function Conversation() {
                     <span>{formatClock(m.time, lang)}</span>
                     {m.mine && deliveryOf(m, reads[activeConv] ?? 0) === "sent" && <Check size={14} aria-label={a.sentLabel} />}
                     {m.mine && deliveryOf(m, reads[activeConv] ?? 0) === "read" && <Eye size={14} aria-label={a.readLabel} />}
-                    {(m.payload?.k === "text" || (m.payload?.k === "voice" && m.payload.voice.id !== "") || (m.payload?.k === "image" && m.payload.image.id !== "")) && (
+                    {(m.payload?.k === "text" || (m.payload?.k === "voice" && m.payload.voice.id !== "") || (m.payload?.k === "image" && m.payload.image.id !== "") || (m.payload?.k === "file" && m.payload.file.id !== "")) && (
                       <button
                         type="button"
                         className={"ch-star" + (fav ? " ch-on" : "")}
@@ -875,7 +911,7 @@ export function Conversation() {
           <span className="ch-hint">{a.officialReadonly}</span>
         </footer>
       ) : (
-      <footer className="ch-composer" ref={footerRef}>
+      <footer className="ch-composer">
         <input
           ref={fileRef}
           type="file"
@@ -888,6 +924,19 @@ export function Conversation() {
             const file = e.currentTarget.files?.[0];
             e.currentTarget.value = ""; // choosing the same picture again must fire again
             void onPickImage(file);
+          }}
+        />
+        <input
+          ref={anyFileRef}
+          type="file"
+          hidden
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid="file-input"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            void onPickFile(file);
           }}
         />
         {open && (
@@ -930,10 +979,11 @@ export function Conversation() {
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
             if (!canDrop) return;
-            const file = firstImage(e.clipboardData.files);
-            if (!file) return; // plain text pastes as usual
+            // A copied file may come with its name as text: only text with no picture and no file pastes as usual.
+            const file = firstImage(e.clipboardData.files) ?? (e.clipboardData.getData?.("text/plain") ? undefined : e.clipboardData.files?.[0]);
+            if (!file) return;
             e.preventDefault();
-            setPending(file);
+            offer(file);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -961,12 +1011,7 @@ export function Conversation() {
           }}
         />
         )}
-        <VoiceComposer key={activeConv} conv={activeConv} disabled={!canSend} onBusy={setRecording} onError={setFavError} compact={compact} controlRef={micRef} />
-        {!recording && !compact && mediaOn && (
-          <button type="button" className="ch-icon" aria-label={a.imagePick} aria-busy={imageBusy} disabled={!canSend || imageBusy} onClick={() => fileRef.current?.click()}>
-            {imageBusy ? <span className="ch-spinner ch-spinner-sm" aria-hidden="true" /> : <ImageIcon size={24} />}
-          </button>
-        )}
+        <VoiceComposer key={activeConv} conv={activeConv} disabled={!canSend} onBusy={setRecording} onError={setFavError} controlRef={micRef} />
         {!recording && (
         <div className="ch-composer-side">
           {length > maxChars * 0.8 && <span className={length > maxChars ? "ch-bad ch-hint" : "ch-hint"}>{a.charCount(length, maxChars)}</span>}
@@ -995,17 +1040,19 @@ export function Conversation() {
                 ))}
               </div>
             )}
-            {panel === "menu" && (
+            {panel === "menu" && mediaOn && (
               <div className="ch-emoji-panel ch-plus-menu" role="group" aria-label={a.more}>
-                <button type="button" className="ch-plus-item" onPointerDown={(ev) => ev.preventDefault()} onClick={() => setPanel("emoji")}>
-                  <Smile size={26} aria-hidden="true" />
-                  <span>{a.emoji}</span>
-                </button>
                 {mediaOn && (
                   // The picker opens from this tap itself (a browser only allows that from a user's action); the panel closes when the picture is sent.
-                  <button type="button" className="ch-plus-item" aria-label={a.imagePick} aria-busy={imageBusy} disabled={imageBusy} onClick={() => fileRef.current?.click()}>
+                  <button type="button" className="ch-plus-item" aria-label={a.imagePick} aria-busy={imageBusy} disabled={attaching} onClick={() => fileRef.current?.click()}>
                     {imageBusy ? <span className="ch-spinner" aria-hidden="true" /> : <ImageIcon size={26} aria-hidden="true" />}
                     <span>{a.imageShort}</span>
+                  </button>
+                )}
+                {mediaOn && (
+                  <button type="button" className="ch-plus-item" aria-label={a.filePick} aria-busy={fileBusy} disabled={attaching} onClick={() => anyFileRef.current?.click()}>
+                    {fileBusy ? <span className="ch-spinner" aria-hidden="true" /> : <Paperclip size={26} aria-hidden="true" />}
+                    <span>{a.fileShort}</span>
                   </button>
                 )}
                 {micOn && (
@@ -1028,14 +1075,28 @@ export function Conversation() {
             <button
               type="button"
               className="ch-icon"
-              aria-label={compact ? a.more : a.emoji}
-              aria-expanded={panel !== null}
+              aria-label={a.emoji}
+              aria-expanded={panel === "emoji"}
               disabled={!canSend}
               onPointerDown={(ev) => ev.preventDefault()}
-              onClick={() => !imageBusy && setPanel((p) => (p ? null : compact ? "menu" : "emoji"))}
+              onClick={() => !attaching && setPanel((p) => (p === "emoji" ? null : "emoji"))}
             >
-              {compact ? <Plus size={26} /> : <Smile size={24} />}
+              <Smile size={24} />
             </button>
+            {mediaOn && (
+              <button
+                type="button"
+                // On a phone it makes room while there is text in the box.
+                className={"ch-icon" + (draft ? " ch-plus-typing" : "")}
+                aria-label={a.more}
+                aria-expanded={panel === "menu"}
+                disabled={!canSend}
+                onPointerDown={(ev) => ev.preventDefault()}
+                onClick={() => !attaching && setPanel((p) => (p === "menu" ? null : "menu"))}
+              >
+                <Plus size={26} />
+              </button>
+            )}
           </div>
           <button type="button" className="ch-send" aria-label={a.send} disabled={!draft.trim() || length > maxChars || !canSend} onClick={submit}>
             <Send size={20} />
@@ -1058,8 +1119,18 @@ export function Conversation() {
         </Modal>
       )}
       {pending && (
-        <Modal title={a.imageConfirmTitle} onClose={() => setPending(null)} closeLabel={a.close}>
-          {pendingUrl && <img className="ch-image-confirm" src={pendingUrl} alt="" />}
+        <Modal title={isPicture(pending) ? a.imageConfirmTitle : a.fileConfirmTitle} onClose={() => setPending(null)} closeLabel={a.close}>
+          {isPicture(pending) ? (
+            pendingUrl && <img className="ch-image-confirm" src={pendingUrl} alt="" />
+          ) : (
+            <p className="ch-file ch-file-confirm">
+              <FileText size={28} className="ch-file-icon" aria-hidden="true" />
+              <span className="ch-file-text">
+                <span className="ch-file-name">{pending.name}</span>
+                <span className="ch-file-size">{formatBytes(pending.size)}</span>
+              </span>
+            </p>
+          )}
           <button type="button" className="ch-primary" data-autofocus onClick={confirmImage}>
             {a.imageConfirmSend}
           </button>

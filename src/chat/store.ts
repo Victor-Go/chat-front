@@ -196,8 +196,10 @@ export interface Favorite {
   savedAt: number;
   /** Favourite epoch the text was sealed under. */
   gen: number;
-  /** What was saved: text (the default, and what older records are), a voice message or a picture kept as a file of its own (protocol 10a), or a note the person wrote (no chat: `conv` is empty and `from` is their own handle). */
-  kind?: "text" | "voice" | "image" | "note";
+  /** What was saved: text (the default, and what older records are), a voice message, a picture or a sent file kept as a file of its own (protocol 10a), or a note the person wrote (no chat: `conv` is empty and `from` is their own handle). */
+  kind?: "text" | "voice" | "image" | "file" | "note";
+  /** File: its bytes; its name is `text`, sealed like a text. */
+  size?: number;
   /** Voice: the length in ms. Picture: the pixels. */
   ms?: number;
   w?: number;
