@@ -26,7 +26,10 @@ export type Payload =
   | { k: "image"; image: { id: string; w: number; h: number; t?: number }; sentAt: number }
   /** A sent file: `id` is the stored object's id, `size` its bytes; `name` is the sender's claim, made safe when a message is read. */
   | { k: "file"; file: { id: string; name: string; size: number }; sentAt: number }
-  /** The record of a voice call, written by the caller's client when a call that rang has ended (protocol section 9b of the chat server). `sec`: whole seconds of talking. */
+  /**
+   * The record of a voice call, written by the caller's client when a call that rang has ended (protocol section 9b of the chat server). `sec`: whole seconds of talking.
+   * `id` is the call's id: a callee that is still on that very call takes the record as the end of it.
+   */
   | { k: "call"; call: { outcome: "answered" | "noanswer" | "cancelled" | "declined" | "failed"; sec: number; id?: string }; sentAt: number };
 
 export const CALL_OUTCOMES: readonly string[] = ["answered", "noanswer", "cancelled", "declined", "failed"];
@@ -124,8 +127,8 @@ export async function decryptMessage(chatKey: Uint8Array, epochs: Epochs, ct: st
     }
     const call = payload.k === "call" ? payload.call : null;
     if (call && CALL_OUTCOMES.includes(call.outcome) && typeof call.sec === "number" && Number.isInteger(call.sec) && call.sec >= 0 && call.sec <= CALL_SEC_MAX) {
-      // The call's id only tells a note on this device and this record apart from other calls: one that cannot be right is left out.
-      if (call.id !== undefined && !(typeof call.id === "string" && call.id.length > 0 && call.id.length <= 64)) delete call.id;
+      // An id that cannot be one is left out: the record is then only shown.
+      if (call.id !== undefined && !(typeof call.id === "string" && call.id.length > 0 && call.id.length <= 128)) delete call.id;
       return payload;
     }
     const im = payload.k === "image" ? payload.image : null;
