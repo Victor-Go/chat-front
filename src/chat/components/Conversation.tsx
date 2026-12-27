@@ -6,7 +6,7 @@ import { ImageError, isPicture } from "../image";
 import { voiceSupported } from "../voice";
 import { errorOf } from "../i18nApp";
 import { deliveryOf } from "../delivery";
-import { isAltS } from "../keys";
+import { isAltS, keepMenuClosed } from "../keys";
 import { dayKey, formatClock, formatDay, isExpired } from "../format";
 import { applyMention, mentionQuery, splitMentions, suggest } from "../mentions";
 import { contactLabel, nameText, useChat, type Msg } from "../store";
@@ -479,6 +479,7 @@ export function Conversation() {
     const onKey = (e: KeyboardEvent) => {
       if (!isAltS(e)) return;
       e.preventDefault();
+      keepMenuClosed();
       confirmRef.current();
     };
     window.addEventListener("keydown", onKey);
@@ -956,6 +957,7 @@ export function Conversation() {
             }
             if ((e.key === "Enter" && !e.shiftKey) || isAltS(e)) {
               e.preventDefault();
+              if (isAltS(e)) keepMenuClosed();
               submit();
             }
           }}

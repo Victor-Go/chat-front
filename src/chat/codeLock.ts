@@ -16,6 +16,7 @@ import { newHeader, openHeader, type DeviceKey } from "./lockbox/box";
 import { canKeep, idbStore } from "./lockbox/idb";
 import type { Kept } from "./lockbox/keeper";
 import { holdTab, releaseTab } from "./lockbox/tab";
+import { tellTakeover, warnIfCallElsewhere } from "./tabCall";
 import { isUnlockInfo, openAfterCode, type HeaderSlot } from "./lockbox/unlocked";
 import { appMessages } from "./i18nApp";
 import { useLangStore } from "./lang";
@@ -80,6 +81,7 @@ const TAKING_MS = 30_000;
 /** Said before the request goes out, so it is here before the server tells this browser's other tabs that they are replaced. */
 function taking(): void {
   channel?.postMessage("taking");
+  tellTakeover(); // a tab on a call hangs up properly while its session still works
 }
 channel?.addEventListener("message", (e: MessageEvent) => {
   if (e.data === "taking") takenAt = Date.now();
@@ -318,6 +320,11 @@ export async function unlock(code: string | null, client: unknown): Promise<Unlo
     pending = { attemptId: toB64(randomBytes(16)), verifier: await valueOf(code, r.salt, r.hmac) };
   }
   if (!pending) return { kind: "retry", error: new ApiError(0, "network") };
+  try {
+    await warnIfCallElsewhere();
+  } catch (e) {
+    return { kind: "retry", error: e };
+  }
   const { attemptId, verifier } = pending;
   for (let tries = 0; ; tries++) {
     try {

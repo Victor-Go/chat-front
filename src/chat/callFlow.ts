@@ -372,6 +372,13 @@ export function createCallFlow(d: CallDeps) {
     else show();
   }
 
+  /** The other person's part of the call is over (their `end`, or the record they left of it). */
+  function peerEnded(c: Current, m: Member, from: string): void {
+    if (m.state === "ringing" && m.invited) dropMember(c, m, "noanswer"); // an `end` before they answered is a call that was not taken up
+    else if (c.view.dir === "in" && c.view.phase === "ringing" && from === c.inviter) finish("missed"); // they gave up while I was deciding
+    else dropMember(c, m, "ended");
+  }
+
   /** The path to one person could not be made in time. The call goes on with the others; this person stays on the screen as not connected. */
   function failPair(c: Current, m: Member): void {
     if (cur !== c || c.members.get(m.userId) !== m || m.state === "connected") return;
@@ -844,6 +851,17 @@ export function createCallFlow(d: CallDeps) {
       patchView({ muted });
     },
 
+    /**
+     * The record of a call, as it reached me from `from`. A caller that ended its side wrote it; if its `end` was lost (its network was gone just then), this is
+     * what lets me see that the call is over. Only a record of the very call that is on counts: an older one, which may arrive late, changes nothing.
+     */
+    onRecord(from: string, callId: string): void {
+      const c = cur;
+      if (!c || !callId || c.view.id !== callId || c.removed.has(from)) return;
+      const m = c.members.get(from);
+      if (m) peerEnded(c, m, from);
+    },
+
     /** Drops the call without telling anybody (the person signed out, the socket is gone). */
     reset(): void {
       summaries = [];
@@ -1086,11 +1104,7 @@ export function createCallFlow(d: CallDeps) {
       } else if (op === "decline") {
         // The callee refused while it rang: that ring ends now and the record says it was declined.
         if (m.invited && m.state === "ringing") dropMember(c, m, "declined");
-      } else if (op === "end") {
-        if (m.state === "ringing" && m.invited) dropMember(c, m, "noanswer"); // an `end` before they answered is a call that was not taken up
-        else if (c.view.dir === "in" && c.view.phase === "ringing" && from === c.inviter) finish("missed"); // they gave up while I was deciding
-        else dropMember(c, m, "ended");
-      }
+      } else if (op === "end") peerEnded(c, m, from);
     },
   };
   return api;
