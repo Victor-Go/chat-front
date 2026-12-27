@@ -355,7 +355,7 @@ describe("a network that stays away", () => {
     expect(t.flow.busy()).toBe(true);
     await t.wait(2000);
     expect(t.flow.busy()).toBe(false);
-    expect(t.sent.at(-1)).toMatchObject({ op: "end", to: "bob" });
+    expect(t.sent.filter((f) => f.op === "end").at(-1)).toMatchObject({ op: "end", to: "bob" });
     expect(t.views.at(-1)?.reason).toBe("network");
   });
 

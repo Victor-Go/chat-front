@@ -44,7 +44,12 @@ export interface CallDeps {
   /** The ringback tone the caller hears while the other end rings (and the same while nobody answers). */
   ringback: (on: boolean) => void;
   /** Leaves the call record in the chat with this person: written by whoever rang them, once, when that person's part of the call has ended. */
-  record: (userId: string, outcome: CallOutcome, sec: number) => void;
+  record: (userId: string, outcome: CallOutcome, sec: number, callId: string) => void;
+  /**
+   * A note about a call, on this device only: shown if the chat has no record of that call a few seconds later (the caller's record could not be sent,
+   * its network was gone). Dropped by the client when the record arrives. `summary` frames and a call of mine that ended with the network gone make one.
+   */
+  localRecord?: (userId: string, callId: string, outcome: CallOutcome, sec: number) => void;
   /** Tells the person about an incoming call when the page is not being looked at. */
   notify: (userId: string) => void;
   /** Is this person one of my contacts? Calls from anybody else are ignored. */
@@ -88,6 +93,17 @@ export const NETWORK_LOST_MS = 15_000;
 export const RELAY_RENEW_MS = 8 * 60_000;
 /** A `relay` from somebody I sent one to longer ago than this is answered with mine: theirs may be a retry because mine never arrived. */
 export const RELAY_ECHO_MS = 4000;
+/** How long after a call a `summary` is sent again on the first socket that opens (the caller's network may have been gone when the call ended). */
+export const SUMMARY_KEEP_MS = 10 * 60_000;
+
+const SUMMARY_OUTCOMES: readonly string[] = ["answered", "noanswer", "cancelled", "declined", "failed"];
+/** `<outcome>:<seconds>`, the data of a `summary` frame; null when it is not that. */
+export function parseSummary(data: string): { outcome: CallOutcome; sec: number } | null {
+  const [outcome, secs, ...rest] = data.split(":");
+  if (rest.length > 0 || !outcome || !SUMMARY_OUTCOMES.includes(outcome) || !secs || !/^(0|[1-9][0-9]{0,5})$/.test(secs)) return null;
+  const sec = Number(secs);
+  return sec <= 24 * 3600 ? { outcome: outcome as CallOutcome, sec } : null;
+}
 
 /** The server's reasons for refusing an invite, as the screen says them. */
 const FAILED: Record<string, CallReason> = {
@@ -200,6 +216,8 @@ export function createCallFlow(d: CallDeps) {
   let cur: Current | null = null;
   let counter = 0;
   let endedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What I told the people I rang about how their call ended: said again on the next socket that opens (it outlives the call). */
+  let summaries: { id: string; to: string; data: string; at: number }[] = [];
 
   const memberView = (m: Member): CallMember => ({
     userId: m.userId,
@@ -265,12 +283,20 @@ export function createCallFlow(d: CallDeps) {
    * The record of one person I rang, written once: answered (with the seconds from the moment the audio of that pair came up), or what `fallback` says
    * it was while they had not answered, or failed (they answered but the audio never came up).
    */
-  function recordMember(m: Member, fallback?: "noanswer" | "cancelled" | "declined"): void {
+  function recordMember(c: Current, m: Member, fallback?: "noanswer" | "cancelled" | "declined"): void {
     if (!m.invited || m.recorded) return;
     m.recorded = true;
-    if (m.connectedAt !== null) d.record(m.userId, "answered", Math.max(0, Math.floor((d.now() - m.connectedAt) / 1000)));
-    else if (fallback) d.record(m.userId, fallback, 0);
-    else if (m.state === "connecting" || m.state === "failed") d.record(m.userId, "failed", 0);
+    const written = (outcome: CallOutcome, sec: number): void => {
+      d.record(m.userId, outcome, sec, c.view.id);
+      // The record is a message and goes with the network that may just have gone: say how it ended in a frame as well, and again on the next socket.
+      const at = d.now();
+      const data = `${outcome}:${sec}`;
+      summaries = [...summaries.filter((s) => at - s.at < SUMMARY_KEEP_MS), { id: c.view.id, to: m.userId, data, at }];
+      send({ id: c.view.id, to: m.userId, op: "summary", data });
+    };
+    if (m.connectedAt !== null) written("answered", Math.max(0, Math.floor((d.now() - m.connectedAt) / 1000)));
+    else if (fallback) written(fallback, 0);
+    else if (m.state === "connecting" || m.state === "failed") written("failed", 0);
   }
 
   /**
@@ -289,7 +315,7 @@ export function createCallFlow(d: CallDeps) {
     d.ring(false);
     d.ringback(false);
     for (const m of c.members.values()) {
-      if (!opts.silent) recordMember(m, opts.record);
+      if (!opts.silent) recordMember(c, m, opts.record);
       teardown(m);
     }
     c.capture?.stop();
@@ -332,7 +358,11 @@ export function createCallFlow(d: CallDeps) {
   function dropMember(c: Current, m: Member, why: Why, refusedAs?: CallReason): void {
     if (cur !== c || c.members.get(m.userId) !== m) return;
     c.members.delete(m.userId);
-    if (why !== "refused") recordMember(m, why === "noanswer" || why === "declined" ? why : undefined);
+    if (why !== "refused") recordMember(c, m, why === "noanswer" || why === "declined" ? why : undefined);
+    // The call I was rung for ended because the network went: the caller's record may not reach me for a while, so I note it myself.
+    if (why === "network" && !m.invited && m.userId === c.inviter && m.connectedAt !== null) {
+      d.localRecord?.(m.userId, c.view.id, "answered", Math.max(0, Math.floor((d.now() - m.connectedAt) / 1000)));
+    }
     teardown(m);
     if (!anyoneLeft(c)) {
       // Those who are left (only people the path to whom failed) leave their records now; when nobody is, they were written as each one left.
@@ -795,7 +825,7 @@ export function createCallFlow(d: CallDeps) {
       for (const other of c.members.values()) sendTo(c, other.userId, "remove", userId);
       sendTo(c, userId, "end"); // a client that does not know `remove` leaves on this
       c.removed.add(userId);
-      if (m.state === "ringing") recordMember(m, "cancelled");
+      if (m.state === "ringing") recordMember(c, m, "cancelled");
       dropMember(c, m, "ended");
     },
 
@@ -816,12 +846,18 @@ export function createCallFlow(d: CallDeps) {
 
     /** Drops the call without telling anybody (the person signed out, the socket is gone). */
     reset(): void {
+      summaries = [];
       finish(undefined, { silent: true });
       clearTimeout(endedTimer);
     },
 
     /** The chat socket is up again: it is a new connection, so everybody who sends to me over the server needs a new ticket for it. */
     socketOpened(): void {
+      // How my last calls ended is said again: the socket they went over may have been a dead one. Once, and only for a few minutes.
+      const at = d.now();
+      const again = summaries.filter((s) => at - s.at < SUMMARY_KEEP_MS);
+      summaries = [];
+      for (const s of again) send({ id: s.id, to: s.to, op: "summary", data: s.data });
       const c = cur;
       if (!c) return;
       for (const m of c.members.values()) sendRelay(c, m);
@@ -863,6 +899,15 @@ export function createCallFlow(d: CallDeps) {
       // Only the server sends it (a frame that was relayed from a person always has `from`, and the server relays no `halt`).
       if (op === "halt") {
         if (!from && cur) finish("network", { silent: true });
+        return;
+      }
+
+      // How a call of theirs ended, said by the caller (it may have lost its network and be unable to send the record yet). Only a note on this device,
+      // and only if the chat has no record of that call a few seconds later (the client decides); nothing is sent back, so nothing is revealed.
+      if (op === "summary") {
+        const s = parseSummary(data);
+        if (!from || !id || !s || !d.isContact(from) || cur?.view.id === id) return;
+        d.localRecord?.(from, id, s.outcome, s.sec);
         return;
       }
 

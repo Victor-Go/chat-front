@@ -15,7 +15,7 @@ import { relayAudio } from "./net/relayAudio";
 import { downloadBytes, uploadBytes, type UploadTarget } from "./net/blob";
 import { getPreferredWs } from "./net/preferred";
 import { ChatSocket, type Frame } from "./net/socket";
-import { GROUP_MAX, nameText, patch, reset, useChat, type ChatState, type Contact, type Favorite, type Group, type Msg, type RequestItem, type ServerConfig } from "./store";
+import { GROUP_MAX, nameText, patch, reset, useChat, type CallOutcome, type ChatState, type Contact, type Favorite, type Group, type Msg, type RequestItem, type ServerConfig } from "./store";
 import { unlockedNow } from "./adminLock";
 import { setLang, useLangStore } from "./lang";
 import { mentionsHandle } from "./mentions";
@@ -157,7 +157,7 @@ const s = {
 export const finalWhy = (reason: string): LockWhy => (reason === "session" ? "expired" : reason === "replaced" ? "replaced" : "kicked");
 
 /** For the tests only: the module's state, so that a test can give it a key and a socket without running a sign-in. */
-export const testHooks = { s };
+export const testHooks = { s, watchRecord };
 
 export function configure(api: Api | null, wsUrls: string[] | null, texts: { notifyTitle: (handle: string) => string; callTitle?: (handle: string) => string; lockNotice: (why: LockWhy) => string; unreachable?: () => void }): void {
   s.api = api;
@@ -591,6 +591,7 @@ export function lock(notice: string | null = null): void {
   s.retried.clear();
   s.busyTried.clear();
   s.resend.clear();
+  forgetCallRecords();
   for (const timer of s.sendTimers.values()) clearTimeout(timer);
   s.sendTimers.clear();
   stopVoice();
@@ -1298,6 +1299,7 @@ export async function loadHistory(conv: string): Promise<void> {
   const incoming = await Promise.all(r.messages.map((w) => toMsg({ ...w, conv }, w.senderId === myId)));
   if (!token || s.api?.token !== token || s.loadGen.get(conv) !== gen) return;
   replaceRange(conv, incoming, (m) => m.seq === 0 || m.seq > r.lastSeq);
+  for (const m of incoming) if (m.payload?.k === "call" && m.payload.call.id) retireCallNote(conv, m.payload.call.id);
   // A declined request that was missed (offline, another device): the official conversation says so, and the list of requests is read again.
   if (incoming.some((m) => m.kind === "contact_declined")) void refreshContacts().catch(() => {});
   // A group that was dissolved while this device was away: the official conversation says so, and the list of groups is read again.
@@ -1483,11 +1485,11 @@ export function markRead(conv: string | null): void {
 export async function sendText(conv: string, text: string): Promise<void> {
   const clean = text.trim();
   if (!clean || Array.from(clean).length > useChat.getState().messageMaxChars || conv === useChat.getState().official) return;
-  return sendPlain(conv, { k: "text", text: clean, sentAt: Date.now() });
+  await sendPlain(conv, { k: "text", text: clean, sentAt: Date.now() });
 }
 
 /** Seals and sends a message whose body needs no file (text, a call record): it shows at once, goes over the socket, and is sent again once if the epoch was replaced. */
-async function sendPlain(conv: string, payload: Payload & { sentAt: number }): Promise<void> {
+async function sendPlain(conv: string, payload: Payload & { sentAt: number }): Promise<string> {
   const myId = me().userId;
   const gen = currentGen(conv);
   const key = keyFor(conv, gen);
@@ -1529,6 +1531,69 @@ async function sendPlain(conv: string, payload: Payload & { sentAt: number }): P
   };
   s.resend.set(id, run);
   await run();
+  return id;
+}
+
+/** How long a call record that could not be sent is tried again, and how often (a try needs the socket to be up). */
+const RECORD_RETRY_MS = 10 * 60_000;
+const RECORD_EVERY_MS = 5000;
+/** How long after a call a note about it waits for the record to arrive before it is shown. */
+export const CALL_NOTE_WAIT_MS = 8000;
+const pendingRecords = new Map<string, { conv: string; until: number }>();
+let recordTimer: ReturnType<typeof setInterval> | undefined;
+
+/** A call record whose message has not been sent yet is sent again, with the same id, as soon as the socket is up (the call may have ended because the network went). */
+function watchRecord(conv: string, id: string): void {
+  pendingRecords.set(id, { conv, until: Date.now() + RECORD_RETRY_MS });
+  recordTimer ??= setInterval(retryRecords, RECORD_EVERY_MS);
+}
+
+function retryRecords(): void {
+  for (const [id, p] of pendingRecords) {
+    const st = useChat.getState();
+    const m = st.messages[p.conv]?.find((x) => x.id === id && x.mine);
+    if (!m || m.status === "sent" || Date.now() > p.until) pendingRecords.delete(id);
+    else if (m.status === "failed" && st.socket === "open") void resendMessage(p.conv, id);
+  }
+  if (pendingRecords.size === 0 && recordTimer !== undefined) {
+    clearInterval(recordTimer);
+    recordTimer = undefined;
+  }
+}
+
+function forgetCallRecords(): void {
+  pendingRecords.clear();
+  clearInterval(recordTimer);
+  recordTimer = undefined;
+}
+
+const callNoteId = (callId: string): string => `call-note:${callId}`;
+
+/** Does the chat show something of this call already: its record, or a note about it? */
+const holdsCall = (conv: string, callId: string): boolean => (useChat.getState().messages[conv] ?? []).some((m) => m.payload?.k === "call" && m.payload.call.id === callId);
+
+/**
+ * A note about a call on this device only (never stored, never sent): the caller could not send the record yet, but said how the call ended. It waits a
+ * few seconds, because in the ordinary case the record is already on its way, and is shown only if the chat still has nothing of that call.
+ */
+function noteCall(userId: string, callId: string, outcome: CallOutcome, sec: number): void {
+  const token = s.api?.token ?? null;
+  const conv = useChat.getState().contacts.find((c) => c.userId === userId && !c.deleted)?.convId;
+  if (!token || !conv) return;
+  setTimeout(() => {
+    if (s.api?.token !== token || holdsCall(conv, callId)) return;
+    const st = useChat.getState();
+    const time = Date.now() + st.clockSkew;
+    addMessage(conv, { id: callNoteId(callId), seq: 0, senderId: userId, role: "user", time, mine: false, payload: { k: "call", call: { outcome, sec, id: callId }, sentAt: time }, status: "sent" });
+  }, CALL_NOTE_WAIT_MS);
+}
+
+/** The record of a call has arrived: the note of this device about it goes (and what it added to the unread count). */
+function retireCallNote(conv: string, callId: string): void {
+  const st = useChat.getState();
+  const list = st.messages[conv] ?? [];
+  if (!list.some((m) => m.id === callNoteId(callId))) return;
+  patch({ messages: { ...st.messages, [conv]: list.filter((m) => m.id !== callNoteId(callId)) }, unread: { ...st.unread, [conv]: Math.max(0, (st.unread[conv] ?? 0) - 1) } });
 }
 
 /**
@@ -1798,6 +1863,7 @@ export async function onFrame(f: Frame): Promise<void> {
     const unseen = !(useChat.getState().messages[w.conv] ?? []).some((m) => m.seq === w.seq);
     if (known !== undefined && w.seq > known + 1) await loadHistory(w.conv).catch(() => {});
     const msg = await toMsg(w, w.senderId === myId);
+    if (msg.payload?.k === "call" && msg.payload.call.id) retireCallNote(w.conv, msg.payload.call.id); // the record is here: this device's note about the call goes
     const isNew = addMessage(w.conv, msg);
     if (unseen && !msg.mine) popUp(w.conv, msg);
     // Only a chat that has been loaded keeps a position; for the others the first open loads the newest page itself.
@@ -1939,11 +2005,13 @@ const callFlow = createCallFlow({
   touch,
   ring: (on) => (on ? startRinging() : stopRinging()),
   ringback: (on) => (on ? startRingback() : stopRingback()),
-  record: (userId, outcome, sec) => {
-    // The record goes to the chat with this person; a failure to send it shows as a failed message there, like any other.
+  record: (userId, outcome, sec, callId) => {
+    // The record goes to the chat with this person; a failure to send it shows as a failed message there, like any other, and is sent again by itself
+    // once the socket is up (a call that ended because the network went has nothing to send it with at that moment).
     const conv = useChat.getState().contacts.find((c) => c.userId === userId)?.convId;
-    if (conv) void sendPlain(conv, { k: "call", call: { outcome, sec }, sentAt: Date.now() }).catch(() => {});
+    if (conv) void sendPlain(conv, { k: "call", call: { outcome, sec, id: callId }, sentAt: Date.now() }).then((id) => watchRecord(conv, id), () => {});
   },
+  localRecord: noteCall,
   notify: notifyCall,
   isContact: (userId) => useChat.getState().contacts.some((c) => c.userId === userId && !c.deleted),
   myId: () => useChat.getState().me?.userId ?? "",

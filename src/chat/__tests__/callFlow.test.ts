@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ENDED_MS, RING_MS, createCallFlow, type CallDeps } from "../callFlow";
+import { ENDED_MS, RING_MS, SUMMARY_KEEP_MS, createCallFlow, type CallDeps } from "../callFlow";
 import { MicError, type IceServer, type Peer, type PeerEvents } from "../net/call";
 import type { Frame } from "../net/socket";
 import type { CallOutcome, CallView } from "../store";
@@ -49,6 +49,7 @@ function setup(over: Partial<CallDeps> = {}) {
   const rings: boolean[] = [];
   const backs: boolean[] = [];
   const records: [string, CallOutcome, number][] = [];
+  const notes: [string, string, CallOutcome, number][] = [];
   const peers: FakePeer[] = [];
   const mics: { t: ReturnType<typeof track> }[] = [];
   const touches = { n: 0 };
@@ -72,6 +73,7 @@ function setup(over: Partial<CallDeps> = {}) {
     ring: (on) => rings.push(on),
     ringback: (on) => backs.push(on),
     record: (userId, outcome, sec) => records.push([userId, outcome, sec]),
+    localRecord: (userId, callId, outcome, sec) => notes.push([userId, callId, outcome, sec]),
     notify: () => {},
     isContact: (id) => id === "bob",
     myId: () => "alice",
@@ -81,7 +83,7 @@ function setup(over: Partial<CallDeps> = {}) {
     ...over,
   };
   const flow = createCallFlow(deps);
-  return { flow, sent, views, rings, backs, records, peers, mics, touches, clock, last: () => views[views.length - 1] };
+  return { flow, sent, views, rings, backs, records, notes, peers, mics, touches, clock, last: () => views[views.length - 1] };
 }
 const calls = (sent: Frame[], op: string) => sent.filter((f) => f.t === "call" && f.op === op);
 
@@ -300,6 +302,81 @@ describe("the call record (written by the caller, once, when a call that rang en
     u.peers[0].ev.onConnected();
     u.flow.hangUp();
     expect(u.records).toEqual([]);
+  });
+});
+
+describe("the summary of a call (said to the other person, for a record that cannot be sent)", () => {
+  const answeredCall = async () => {
+    const t = setup();
+    await t.flow.start("bob");
+    t.flow.onFrame({ t: "call", id: "call1", from: "bob", op: "answer", data: "ANS" });
+    t.peers[0].ev.onConnected();
+    return t;
+  };
+
+  it("is sent with the record, and once more on the first socket that opens after the call", async () => {
+    const t = await answeredCall();
+    t.clock.now += 93_000;
+    t.flow.hangUp();
+    expect(calls(t.sent, "summary")).toEqual([{ t: "call", id: "call1", to: "bob", op: "summary", data: "answered:93" }]);
+    t.sent.length = 0;
+    t.clock.now += 20_000;
+    t.flow.socketOpened();
+    expect(calls(t.sent, "summary")).toEqual([{ t: "call", id: "call1", to: "bob", op: "summary", data: "answered:93" }]);
+    t.sent.length = 0;
+    t.flow.socketOpened();
+    expect(calls(t.sent, "summary")).toEqual([]); // said again once, not on every reconnect
+  });
+
+  it("is not said again after ten minutes, nor after signing out", async () => {
+    const t = await answeredCall();
+    t.flow.hangUp();
+    t.sent.length = 0;
+    t.clock.now += SUMMARY_KEEP_MS + 1;
+    t.flow.socketOpened();
+    expect(calls(t.sent, "summary")).toEqual([]);
+    const u = await answeredCall();
+    u.flow.hangUp();
+    u.flow.reset();
+    u.sent.length = 0;
+    u.flow.socketOpened();
+    expect(calls(u.sent, "summary")).toEqual([]);
+  });
+
+  it("says how a call that never rang out ended too, and says nothing for a call that left no record", async () => {
+    const t = setup();
+    await t.flow.start("bob");
+    t.flow.hangUp();
+    expect(calls(t.sent, "summary").map((f) => f.data)).toEqual(["cancelled:0"]);
+    const u = setup();
+    u.flow.onFrame({ t: "call", id: "in1", from: "bob", op: "invite", data: "OFFER" });
+    u.flow.decline();
+    expect(calls(u.sent, "summary")).toEqual([]); // the caller writes the record and says it
+  });
+
+  it("from a contact becomes a note on this device; one from a stranger, a bad one, or about the call I am on does not", async () => {
+    const t = setup();
+    t.flow.onFrame({ t: "call", id: "x1", from: "bob", op: "summary", data: "noanswer:0" });
+    expect(t.notes).toEqual([["bob", "x1", "noanswer", 0]]);
+    for (const data of ["", "answered", "answered:-1", "answered:007", "hungup:3", "answered:86401", "answered:1:2", "answered:1.5"]) t.flow.onFrame({ t: "call", id: "x2", from: "bob", op: "summary", data });
+    t.flow.onFrame({ t: "call", id: "x3", from: "eve", op: "summary", data: "answered:5" });
+    t.flow.onFrame({ t: "call", id: "", from: "bob", op: "summary", data: "answered:5" });
+    expect(t.notes).toHaveLength(1);
+    expect(t.sent).toEqual([]); // nothing is sent back
+    t.flow.onFrame({ t: "call", id: "in1", from: "bob", op: "invite", data: "OFFER" });
+    t.flow.onFrame({ t: "call", id: "in1", from: "bob", op: "summary", data: "answered:5" });
+    expect(t.notes).toHaveLength(1);
+  });
+
+  it("is shown by the callee whose call ended because the network went, with the talk time it knows", async () => {
+    const t = setup();
+    t.flow.onFrame({ t: "call", id: "in1", from: "bob", op: "invite", data: "OFFER" });
+    await t.flow.answer();
+    t.peers[0].ev.onConnected();
+    t.clock.now += 42_000;
+    t.peers[0].ev.onFailed();
+    expect(t.notes).toEqual([["bob", "in1", "answered", 42]]);
+    expect(t.records).toEqual([]); // the caller writes the record
   });
 });
 
