@@ -110,7 +110,7 @@ function FavoritesPage() {
             <NoteForm key={f.id} id={f.id} initial={f.text} onDone={() => setEditing(null)} />
           ) : (
             <div key={f.id} className="ios-form ios-fav">
-              {f.text === null ? <div className="ios-text ios-gone">{a.undecryptable}</div> : f.kind === "voice" || f.kind === "image" ? <FavoriteMedia f={f} /> : <div className="ios-text">{f.text}</div>}
+              {f.text === null ? <div className="ios-text ios-gone">{a.undecryptable}</div> : f.kind === "voice" || f.kind === "image" || f.kind === "file" ? <FavoriteMedia f={f} /> : <div className="ios-text">{f.text}</div>}
               <div className="ios-fav-meta">
                 <span>
                   {f.kind === "note" && <>{a.noteTag} · </>}@{f.from} · {formatDay(f.time, now, lang, { today: a.today, yesterday: a.yesterday })} {formatClock(f.time, lang)}

@@ -4,6 +4,7 @@ import { concat, importAesKey, open, seal, utf8, utf8Decode } from "../../lib/cr
 import { CipherError } from "../../lib/crypto/encoding";
 import type { Epochs } from "../../lib/crypto/epochs";
 import { randomBytes } from "../../lib/crypto/secrets";
+import { cleanFileName, FILE_MAX_BYTES } from "../attach";
 import { fromB64, toB64 } from "./b64";
 
 const VERSION = 1;
@@ -23,6 +24,8 @@ export type Payload =
    * the bubble fetches just the first `t` bytes (an HTTP Range request) and the rest only when the picture is opened. Without `t` the object is the picture.
    */
   | { k: "image"; image: { id: string; w: number; h: number; t?: number }; sentAt: number }
+  /** A sent file: `id` is the stored object's id, `size` its bytes; `name` is the sender's claim, made safe when a message is read. */
+  | { k: "file"; file: { id: string; name: string; size: number }; sentAt: number }
   /**
    * The record of a voice call, written by the caller's client when a call that rang has ended (protocol section 9b of the chat server). `sec`: whole seconds of talking.
    * `id` is the call's id: a callee that is still on that very call takes the record as the end of it.
@@ -75,6 +78,9 @@ export const encryptMessage = (chatKey: Uint8Array, epochs: Epochs, payload: Pay
 /** The binding of a voice recording: tied to the message that carries it, but never interchangeable with that message's own body. */
 export const voiceBinding = (b: Binding): Binding => ({ ...b, clientMsgId: `voice:${b.clientMsgId}` });
 
+/** The binding of a sent file: never interchangeable with a picture or a recording. */
+export const fileBinding = (b: Binding): Binding => ({ ...b, clientMsgId: `file:${b.clientMsgId}` });
+
 /** The binding of a picture's small preview: tied to the message, and never interchangeable with the picture itself. */
 export const thumbBinding = (b: Binding): Binding => ({ ...b, clientMsgId: `thumb:${b.clientMsgId}` });
 
@@ -114,6 +120,11 @@ export async function decryptMessage(chatKey: Uint8Array, epochs: Epochs, ct: st
     if (payload.k === "text" && typeof payload.text === "string") return payload;
     const v = payload.k === "voice" ? payload.voice : null;
     if (v && typeof v.id === "string" && v.id.length > 0 && v.id.length <= 128 && typeof v.ms === "number" && Number.isFinite(v.ms) && v.ms >= 0) return payload;
+    const f = payload.k === "file" ? payload.file : null;
+    if (f && typeof f.id === "string" && f.id.length > 0 && f.id.length <= 128 && typeof f.name === "string" && Number.isInteger(f.size) && f.size >= 1 && f.size <= FILE_MAX_BYTES) {
+      f.name = cleanFileName(f.name);
+      return payload;
+    }
     const call = payload.k === "call" ? payload.call : null;
     if (call && CALL_OUTCOMES.includes(call.outcome) && typeof call.sec === "number" && Number.isInteger(call.sec) && call.sec >= 0 && call.sec <= CALL_SEC_MAX) {
       // An id that cannot be one is left out: the record is then only shown.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { Mic, Send, X } from "lucide-react";
+import { Send, X } from "lucide-react";
 import { useChat } from "../store";
 import { useLang } from "../useChat";
 import { sendVoice } from "../client";
@@ -13,14 +13,12 @@ interface Props {
   /** True while recording or encoding, so the composer can hide the text box. */
   onBusy: (busy: boolean) => void;
   onError: (text: string | null) => void;
-  /** True when the microphone button lives elsewhere (the "+" panel): only the recording bar is drawn here. */
-  compact?: boolean;
-  /** Filled with a handle that starts a recording, for the button elsewhere. Call it from the tap's own handler: the microphone prompt needs the gesture. */
+  /** Filled with a handle that starts a recording, for the microphone button in the "+" panel. Call it from the tap's own handler: the microphone prompt needs the gesture. */
   controlRef?: MutableRefObject<{ start: () => void } | null>;
 }
 
-/** The microphone button and, while recording, the timer with cancel and send. The microphone is asked for only when the button is pressed. */
-export function VoiceComposer({ conv, disabled, onBusy, onError, compact = false, controlRef }: Props) {
+/** The recording bar: the timer with cancel and send. The microphone is asked for only when its button in the "+" panel is pressed. */
+export function VoiceComposer({ conv, disabled, onBusy, onError, controlRef }: Props) {
   const { a } = useLang();
   const maxSec = useChat((s) => s.voiceMaxSec);
   const filesOff = useChat((s) => s.filesOff);
@@ -161,10 +159,5 @@ export function VoiceComposer({ conv, disabled, onBusy, onError, compact = false
       </div>
     );
   }
-  if (compact) return null;
-  return (
-    <button type="button" className="ch-icon ch-mic" aria-label={a.voiceRecord} disabled={disabled} onClick={() => void start()}>
-      <Mic size={22} />
-    </button>
-  );
+  return null;
 }

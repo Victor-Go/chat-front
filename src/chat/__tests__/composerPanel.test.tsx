@@ -1,36 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Conversation } from "../components/Conversation";
+import { ImageError } from "../image";
 import { setLang } from "../lang";
 import { initialState, useChat } from "../store";
 
 const sendImage = vi.hoisted(() => vi.fn(async (_conv: string, _file: Blob) => {}));
-vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), sendImage, sendText }));
+const sendFile = vi.hoisted(() => vi.fn(async (_conv: string, _name: string, _bytes: Uint8Array) => {}));
+vi.mock("../client", async (orig) => ({ ...(await orig<typeof import("../client")>()), sendImage, sendText, sendFile }));
 const sendText = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 const startRecording = vi.hoisted(() => vi.fn(async () => ({ cancel() {}, finish: async () => null })));
 vi.mock("../voice", async (orig) => ({ ...(await orig<typeof import("../voice")>()), voiceSupported: () => true, startRecording }));
 
 const CONV = "c1";
-let widths: ((width: number) => void) | null;
-
-/** A ResizeObserver the test drives: `resizeTo(300)` reports a composer 300 px wide. */
-function stubResize() {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(cb: (e: { contentRect: { width: number } }[]) => void) {
-        widths = (width) => act(() => cb([{ contentRect: { width } }]));
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-}
+const openMenu = () => fireEvent.click(screen.getByLabelText("更多"));
 
 beforeEach(() => {
   setLang("zh");
-  widths = null;
   sendImage.mockClear();
+  sendFile.mockClear();
   startRecording.mockClear();
   useChat.setState({
     ...initialState,
@@ -43,13 +31,35 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("a composer with room", () => {
-  it("shows the microphone, picture and emoji buttons beside the text box, and no \"+\"", () => {
+describe("the composer's buttons", () => {
+  it("shows emoji, \"+\" and send beside the text box; picture, file and voice are behind \"+\"", () => {
     render(<Conversation />);
-    expect(screen.getByLabelText("录制语音")).toBeTruthy();
-    expect(screen.getByLabelText("发送图片")).toBeTruthy();
     expect(screen.getByLabelText("表情")).toBeTruthy();
-    expect(screen.queryByLabelText("更多")).toBeNull();
+    expect(screen.getByLabelText("更多")).toBeTruthy();
+    expect(screen.getByLabelText("发送")).toBeTruthy();
+    for (const label of ["录制语音", "发送图片", "发送文件"]) expect(screen.queryByLabelText(label)).toBeNull();
+    openMenu();
+    for (const label of ["录制语音", "发送图片", "发送文件"]) expect(screen.getByLabelText(label)).toBeTruthy();
+  });
+
+  it("marks \"+\" to be hidden on a phone while there is text in the box", () => {
+    render(<Conversation />);
+    const box = screen.getByPlaceholderText("输入消息");
+    expect(screen.getByLabelText("更多").classList.contains("ch-plus-typing")).toBe(false);
+    fireEvent.change(box, { target: { value: "好" } });
+    expect(screen.getByLabelText("更多").classList.contains("ch-plus-typing")).toBe(true);
+    fireEvent.change(box, { target: { value: "" } });
+    expect(screen.getByLabelText("更多").classList.contains("ch-plus-typing")).toBe(false);
+  });
+
+  it("opens the emoji grid from its own button, in place of the menu, and an emoji lands in the text box", () => {
+    render(<Conversation />);
+    openMenu();
+    fireEvent.click(screen.getByLabelText("表情"));
+    expect(screen.queryByRole("group", { name: "更多" })).toBeNull();
+    const grid = screen.getByRole("group", { name: "表情" });
+    fireEvent.pointerDown(grid.querySelector(".ch-emoji-item") as HTMLElement);
+    expect((screen.getByPlaceholderText("输入消息") as HTMLTextAreaElement).value).toBe("👌");
   });
 
   it("sends the picked file at once and shows nothing in a panel", async () => {
@@ -60,51 +70,46 @@ describe("a composer with room", () => {
   });
 });
 
-describe("a composer too narrow for the text box (under about 15 characters)", () => {
-  beforeEach(() => stubResize());
-
-  it("keeps only \"+\" and send", () => {
+describe("the file button", () => {
+  it("sends the picked file under its name, and refuses one over 2 MB", async () => {
     render(<Conversation />);
-    widths!(300);
-    expect(screen.getByLabelText("更多")).toBeTruthy();
-    expect(screen.queryByLabelText("录制语音")).toBeNull();
-    expect(screen.queryByLabelText("发送图片")).toBeNull();
-    expect(screen.queryByLabelText("表情")).toBeNull();
-    expect(screen.getByLabelText("发送")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("file-input"), { target: { files: [new File(["abc"], "a.txt")] } });
+    await waitFor(() => expect(sendFile).toHaveBeenCalledWith(CONV, "a.txt", new Uint8Array([97, 98, 99])));
+    sendFile.mockClear();
+    fireEvent.change(screen.getByTestId("file-input"), { target: { files: [new File([new Uint8Array(2_000_001)], "big.bin")] } });
+    await waitFor(() => expect(screen.getByText("文件不能超过 2 MB。")).toBeTruthy());
+    expect(sendFile).not.toHaveBeenCalled();
   });
 
-  it("goes back to the full row when there is room again", () => {
+  it("sends a picture chosen as a file as a picture message", async () => {
     render(<Conversation />);
-    widths!(300);
-    widths!(700);
-    expect(screen.queryByLabelText("更多")).toBeNull();
-    expect(screen.getByLabelText("表情")).toBeTruthy();
+    const file = new File([new Uint8Array(3_000_000)], "photo.png", { type: "image/png" });
+    fireEvent.change(screen.getByTestId("file-input"), { target: { files: [file] } });
+    await waitFor(() => expect(sendImage).toHaveBeenCalledWith(CONV, file));
+    expect(sendFile).not.toHaveBeenCalled();
   });
 
-  it("opens a menu with emoji, picture and voice", () => {
+  it("sends a picture the browser cannot draw as a file", async () => {
+    sendImage.mockRejectedValueOnce(new ImageError("unreadable"));
     render(<Conversation />);
-    widths!(300);
-    fireEvent.click(screen.getByLabelText("更多"));
-    const menu = screen.getByRole("group", { name: "更多" });
-    expect(menu.textContent).toContain("表情");
-    expect(menu.textContent).toContain("图片");
-    expect(menu.textContent).toContain("语音");
+    fireEvent.change(screen.getByTestId("file-input"), { target: { files: [new File(["<s/>"], "a.svg", { type: "image/svg+xml" })] } });
+    await waitFor(() => expect(sendFile).toHaveBeenCalledWith(CONV, "a.svg", new Uint8Array([60, 115, 47, 62])));
   });
 
-  it("switches to the emoji panel when emoji is chosen, and an emoji lands in the text box", () => {
+  it("asks before sending a dropped file", async () => {
     render(<Conversation />);
-    widths!(300);
-    fireEvent.click(screen.getByLabelText("更多"));
-    fireEvent.click(screen.getByText("表情"));
-    expect(screen.queryByRole("group", { name: "更多" })).toBeNull();
-    const grid = screen.getByRole("group", { name: "表情" });
-    fireEvent.pointerDown(grid.querySelector(".ch-emoji-item") as HTMLElement);
-    expect((screen.getByPlaceholderText("输入消息") as HTMLTextAreaElement).value).toBe("👌");
+    const file = new File(["abc"], "notes.txt");
+    fireEvent.drop(screen.getByRole("region"), { dataTransfer: { types: ["Files"], files: [file], items: [] } });
+    expect(screen.getByText("发送这个文件?")).toBeTruthy();
+    expect(sendFile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("发送", { selector: "button" }));
+    await waitFor(() => expect(sendFile).toHaveBeenCalled());
   });
+});
 
+describe("the \"+\" panel", () => {
   it("closes the panel and starts recording when voice is chosen", async () => {
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.click(screen.getByLabelText("录制语音"));
     expect(screen.queryByRole("group", { name: "更多" })).toBeNull();
@@ -116,7 +121,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
     let open!: (r: { cancel(): void; finish: () => Promise<null> }) => void;
     startRecording.mockImplementationOnce(() => new Promise((resolve) => (open = resolve)) as ReturnType<typeof startRecording>);
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.click(screen.getByLabelText("录制语音"));
     // not yet recording, but already the bar: no text box, no "+", and nothing to send yet
@@ -135,7 +139,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
   ])("says which problem it was when the microphone cannot be opened: %s", async (name, text) => {
     startRecording.mockRejectedValueOnce(new DOMException("x", name));
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.click(screen.getByLabelText("录制语音"));
     await waitFor(() => expect(screen.getByText(text)).toBeTruthy());
@@ -149,7 +152,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
       },
     });
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.click(screen.getByLabelText("录制语音"));
     const send = (await screen.findByLabelText("发送语音")) as HTMLButtonElement;
@@ -161,7 +163,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
   it("goes back to the text box with a message when the microphone is refused", async () => {
     startRecording.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.click(screen.getByLabelText("录制语音"));
     expect(screen.getByRole("group", { name: "正在录音" })).toBeTruthy();
@@ -174,7 +175,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
     let open!: (r: { cancel(): void; finish: () => Promise<null> }) => void;
     startRecording.mockImplementationOnce(() => new Promise((resolve) => (open = resolve)) as ReturnType<typeof startRecording>);
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.click(screen.getByLabelText("录制语音"));
     fireEvent.click(screen.getByLabelText("取消录音"));
@@ -188,7 +188,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
     let done!: () => void;
     sendImage.mockImplementationOnce(() => new Promise<void>((resolve) => (done = resolve)));
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     const file = new File(["x"], "a.png", { type: "image/png" });
     fireEvent.change(screen.getByTestId("image-input"), { target: { files: [file] } });
@@ -206,7 +205,6 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
   it("closes the panel after a failure too, and says why", async () => {
     sendImage.mockRejectedValueOnce(Object.assign(new Error("unreadable"), { name: "ImageError" }));
     render(<Conversation />);
-    widths!(300);
     fireEvent.click(screen.getByLabelText("更多"));
     fireEvent.change(screen.getByTestId("image-input"), { target: { files: [new File(["x"], "a.txt")] } });
     await waitFor(() => expect(screen.queryByRole("group", { name: "更多" })).toBeNull());
@@ -249,15 +247,11 @@ describe("a composer too narrow for the text box (under about 15 characters)", (
     expect(sendText).toHaveBeenCalledTimes(1);
   });
 
-  it("offers only emoji when the administrator has switched voice off (pictures and recordings share that switch)", () => {
+  it("is not there when the administrator has switched files off (pictures and recordings share that switch)", () => {
     useChat.setState({ filesOff: true });
     render(<Conversation />);
-    widths!(300);
-    fireEvent.click(screen.getByLabelText("更多"));
-    const menu = screen.getByRole("group", { name: "更多" });
-    expect(menu.textContent).toContain("表情");
-    expect(menu.textContent).not.toContain("图片");
-    expect(menu.textContent).not.toContain("语音");
+    expect(screen.queryByLabelText("更多")).toBeNull();
+    expect(screen.getByLabelText("表情")).toBeTruthy();
   });
 });
 

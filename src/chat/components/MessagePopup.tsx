@@ -32,7 +32,9 @@ export function MessagePopup() {
         ? a.voiceMessage
         : p?.k === "image"
           ? a.imageMessage
-          : p?.k === "call"
+          : p?.k === "file"
+            ? `${a.fileMessage} ${p.file.name}`
+            : p?.k === "call"
             ? callText(a, p.call, false)
             : a.undecryptable;
   const open = () => {

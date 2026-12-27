@@ -7,7 +7,8 @@ export interface UploadTarget {
   headers: Record<string, string>;
 }
 
-const BLOB_TIMEOUT_MS = 60_000;
+/** A sent file is up to 2 MB: time for that on a slow line. (The signed address only has to be used within its 2 minutes.) */
+const BLOB_TIMEOUT_MS = 180_000;
 /** The browser sets these itself (from the body) and refuses to be told; the value it computes is the one the server signed. */
 const SET_BY_BROWSER = new Set(["content-length", "host"]);
 

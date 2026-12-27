@@ -5,7 +5,7 @@ import { fromB64, toB64 } from "./crypto/b64";
 import { openFavoriteBytes, openFavoriteText, sealFavoriteBytes, sealFavoriteText } from "./crypto/favorite";
 import { generateIdentity, publicKeyOf, toEpochs } from "./crypto/keys";
 import { KX_EPOCHS, unwrapKey, wrapKey } from "./crypto/kx";
-import { decryptBytes, decryptMessage, encryptBytes, encryptMessage, epochOfCiphertext, thumbBinding, voiceBinding, type Binding, type Payload } from "./crypto/message";
+import { decryptBytes, decryptMessage, encryptBytes, encryptMessage, epochOfCiphertext, fileBinding, thumbBinding, voiceBinding, type Binding, type Payload } from "./crypto/message";
 import { PasswordFlow } from "./crypto/opaque";
 import { newMasterKey, openRecord, sealRecord, unwrapMasterKey, wrapMasterKey } from "./crypto/vault";
 import { Api, ApiError } from "./net/api";
@@ -26,6 +26,7 @@ import { canonicalHandle, cleanNick, NOTE_MAX } from "./validation";
 import { compressImage, sniffFormat } from "./image";
 import { Keeper, type ChatRow, type Kept, type KeptMessage, type Plan, type VaultRow } from "./lockbox/keeper";
 import { fitsServer } from "./voice";
+import { cleanFileName, FILE_MAX_BYTES, fitsFile } from "./attach";
 import { canDelete, deletionOff, moderatesGroup, planDeleteBatches } from "./selection";
 import { playVoice, stopVoice, stopVoiceIf } from "./voicePlayer";
 import { registerCalls, tellTakeover, warnIfCallElsewhere } from "./tabCall";
@@ -496,7 +497,7 @@ function forgetKept(conv: string, seqs: readonly number[]): void {
         if (!key) continue;
         try {
           const p = await decryptMessage(key, epochs(), w.ct, { conv, senderId: w.senderId, clientMsgId: w.clientMsgId, gen: w.gen });
-          const id = p.k === "voice" ? p.voice.id : p.k === "image" ? p.image.id : "";
+          const id = p.k === "voice" ? p.voice.id : p.k === "image" ? p.image.id : ""; // a sent file's bytes are never kept
           if (id) ids.push(...blobIds(id));
         } catch {
           /* it does not open: its bytes go when room is needed */
@@ -815,20 +816,23 @@ interface FavoriteRecord {
   w?: unknown;
   h?: unknown;
   t?: unknown;
+  size?: unknown;
 }
 
 /** A favourite from the vault: its text opens only while the favourite epoch it was sealed under still exists. */
 async function readFavorite(epoch: number, id: string, v: FavoriteRecord): Promise<Favorite> {
-  const kind = v.kind === "voice" || v.kind === "image" || v.kind === "note" ? v.kind : "text";
+  const kind = v.kind === "voice" || v.kind === "image" || v.kind === "file" || v.kind === "note" ? v.kind : "text";
   const base: Omit<Favorite, "text"> = {
     id, conv: String(v.conv ?? ""), from: String(v.from ?? ""), time: Number(v.time) || 0, savedAt: Number(v.savedAt) || 0, gen: epoch, kind,
     ...(kind === "voice" ? { ms: Number(v.ms) || 0 } : {}),
+    ...(kind === "file" ? { size: Number(v.size) || 0 } : {}),
     ...(kind === "image" ? { w: Number(v.w) || 1, h: Number(v.h) || 1, ...(Number(v.t) > 0 ? { t: Number(v.t) } : {}) } : {}),
   };
   const constant = s.fav?.constants.get(epoch);
   if (typeof v.sealed === "string" && constant !== undefined && s.mk) {
     try {
-      return { ...base, text: await openFavoriteText(s.mk, { gen: epoch, constant }, me().userId, id, epoch, v.sealed) };
+      const text = await openFavoriteText(s.mk, { gen: epoch, constant }, me().userId, id, epoch, v.sealed);
+      return { ...base, text: kind === "file" ? cleanFileName(text) : text };
     } catch {
       /* it does not open: shown as destroyed */
     }
@@ -836,7 +840,7 @@ async function readFavorite(epoch: number, id: string, v: FavoriteRecord): Promi
   return { ...base, text: null };
 }
 
-/** `fileId` is the upload of a voice message or picture saved with the favourite (protocol 10a); the record claims it. */
+/** `fileId` is the upload of a voice message, picture or file saved with the favourite (protocol 10a); the record claims it. */
 async function putFavorite(f: Favorite, fileId?: string): Promise<void> {
   const constant = s.fav?.constants.get(s.fav.current);
   if (f.text === null || !s.fav || constant === undefined || !s.mk) return;
@@ -845,7 +849,7 @@ async function putFavorite(f: Favorite, fileId?: string): Promise<void> {
   const sealed = await sealFavoriteText(s.mk, archive, me().userId, f.id, f.text);
   await putRecord(
     `fav:${archive.gen}:${f.id}`,
-    { conv: f.conv, from: f.from, time: f.time, savedAt: f.savedAt, sealed, kind: f.kind ?? "text", ...(f.ms !== undefined ? { ms: f.ms } : {}), ...(f.w !== undefined ? { w: f.w, h: f.h } : {}), ...(f.t !== undefined ? { t: f.t } : {}) },
+    { conv: f.conv, from: f.from, time: f.time, savedAt: f.savedAt, sealed, kind: f.kind ?? "text", ...(f.ms !== undefined ? { ms: f.ms } : {}), ...(f.w !== undefined ? { w: f.w, h: f.h } : {}), ...(f.t !== undefined ? { t: f.t } : {}), ...(f.size !== undefined ? { size: f.size } : {}) },
     fileId,
   );
 }
@@ -1639,6 +1643,16 @@ export async function sendImage(conv: string, file: Blob): Promise<void> {
   );
 }
 
+/**
+ * Sends a file as it is (up to 2 MB): sealed, uploaded, then the message with its name and size. Resolves like sendImage. `bytes` must fit
+ * (fitsFile): the screens check before they read the file.
+ */
+export async function sendFile(conv: string, name: string, bytes: Uint8Array): Promise<void> {
+  if (!fitsFile(bytes.length)) throw new ApiError(413, "too_large");
+  const clean = cleanFileName(name);
+  await sendStored(conv, bytes, (storedId, sentAt) => ({ k: "file", file: { id: storedId, name: clean, size: bytes.length }, sentAt }));
+}
+
 /** The two sealed parts of a stored picture are joined into one object: the preview first, then the picture (protocol section 10). */
 const joinBytes = (a: Uint8Array, b: Uint8Array): Uint8Array => {
   const out = new Uint8Array(a.length + b.length);
@@ -1676,7 +1690,8 @@ async function sendStored(
       const key = keyFor(conv, gen);
       if (!key) throw new ApiError(0, "forbidden");
       const binding = { conv, senderId: myId, clientMsgId: id, gen };
-      const sealed = await encryptBytes(key, epochs(), bytes, voiceBinding(binding));
+      const isFile = optimistic.payload?.k === "file";
+      const sealed = await encryptBytes(key, epochs(), bytes, isFile ? fileBinding(binding) : voiceBinding(binding));
       // The storage takes the raw ciphertext bytes, not their base64 text; the server is told how many to expect and signs exactly that.
       let raw = fromB64(sealed.ct);
       let t: number | undefined;
@@ -1685,7 +1700,7 @@ async function sendStored(
         t = head.length;
         raw = joinBytes(head, raw);
       }
-      if (!fitsServer(raw.length)) throw new ApiError(413, "too_large");
+      if (!isFile && !fitsServer(raw.length)) throw new ApiError(413, "too_large");
       const up = await api().post<{ fileId: string; upload: UploadTarget }>("/files", { conv, size: raw.length });
       await uploadBytes(up.upload, raw);
       uploaded = { ...optimistic, payload: payloadOf(up.fileId, sentAt, t) };
@@ -1744,7 +1759,17 @@ export async function playVoiceMessage(conv: string, m: Msg): Promise<void> {
 }
 
 /**
- * Downloads and opens the sealed bytes a message refers to (a recording or a picture). Returns null after marking the message lost when they
+ * The bytes of a sent file, downloaded and opened on every call (they are not held, in memory or on the device). null when the file is gone or
+ * does not open (the message is marked lost); throws ApiError when the download fails for another reason.
+ */
+export function fileBytes(conv: string, m: Msg): Promise<Uint8Array | null> {
+  const p = m.payload;
+  if (p?.k !== "file" || !p.file.id) return Promise.resolve(null);
+  return openStored(conv, m, p.file.id);
+}
+
+/**
+ * Downloads and opens the sealed bytes a message refers to (a recording, a picture or a sent file). Returns null after marking the message lost when they
  * are gone for good (retention, a wipe, a destroyed key) or do not open. Other failures (the network) throw ApiError for the caller to show.
  */
 async function openStored(conv: string, m: Msg, storedId: string, part?: { t: number; of: "thumb" | "picture" }): Promise<Uint8Array | null> {
@@ -1758,13 +1783,15 @@ async function openStored(conv: string, m: Msg, storedId: string, part?: { t: nu
   }
   let ct: string;
   const keptId = part ? `${storedId}|${part.of}` : storedId;
+  const isFile = m.payload?.k === "file";
+  const keep = isFile ? undefined : s.keep;
   try {
-    let raw = (await s.keep?.blob(conv, keptId)) ?? null;
+    let raw = (await keep?.blob(conv, keptId)) ?? null;
     if (!raw) {
       // A short-lived address for the raw ciphertext; 404 from either step (retention, wipe, an upload that never finished) is the same: gone.
       const { download } = await api().get<{ download: { url: string; expiresAt: number } }>(`/files/${encodeURIComponent(storedId)}`);
       raw = await downloadBytes(download.url, part ? (part.of === "thumb" ? { from: 0, to: part.t - 1 } : { from: part.t }) : undefined);
-      s.keep?.keepBlob(conv, keptId, raw, part?.of === "thumb" || m.payload?.k === "voice");
+      keep?.keepBlob(conv, keptId, raw, part?.of === "thumb" || m.payload?.k === "voice");
     }
     ct = toB64(raw);
   } catch (e) {
@@ -1777,7 +1804,7 @@ async function openStored(conv: string, m: Msg, storedId: string, part?: { t: nu
   }
   try {
     const binding = { conv, senderId: m.senderId, clientMsgId: m.id, gen };
-    return await decryptBytes(key, epochs(), ct, part?.of === "thumb" ? thumbBinding(binding) : voiceBinding(binding));
+    return await decryptBytes(key, epochs(), ct, part?.of === "thumb" ? thumbBinding(binding) : isFile ? fileBinding(binding) : voiceBinding(binding));
   } catch {
     markLost(conv, m, "unverified");
     return null;
@@ -2221,9 +2248,15 @@ export async function addFavorite(conv: string, msg: Msg, from: string): Promise
     fav = { ...base, text: p.text, kind: "text" };
     await putFavorite(fav);
   } else {
-    const storedId = p.k === "voice" ? p.voice.id : p.image.id;
+    const storedId = p.k === "voice" ? p.voice.id : p.k === "image" ? p.image.id : p.file.id;
     if (!storedId) return; // still uploading: there is nothing to copy yet
-    fav = p.k === "voice" ? { ...base, text: "", kind: "voice", ms: p.voice.ms } : { ...base, text: "", kind: "image", w: p.image.w, h: p.image.h };
+    // A file's name is sealed as its text, so it goes with the favourite epoch like any text.
+    fav =
+      p.k === "voice"
+        ? { ...base, text: "", kind: "voice", ms: p.voice.ms }
+        : p.k === "image"
+          ? { ...base, text: "", kind: "image", w: p.image.w, h: p.image.h }
+          : { ...base, text: p.file.name, kind: "file", size: p.file.size };
     const constant = s.fav?.constants.get(s.fav.current);
     if (!s.fav || constant === undefined || !s.mk) throw new ApiError(0, "unavailable");
     const archive = { gen: s.fav.current, constant };
@@ -2240,7 +2273,7 @@ export async function addFavorite(conv: string, msg: Msg, from: string): Promise
       raw = joinBytes(head, raw);
       fav = { ...fav, t: head.length };
     }
-    if (!fitsServer(raw.length)) throw new ApiError(413, "too_large");
+    if (p.k === "file" ? raw.length > FILE_MAX_BYTES + 1024 : !fitsServer(raw.length)) throw new ApiError(413, "too_large");
     const up = await api().post<{ fileId: string; upload: UploadTarget }>("/favorites/files", { size: raw.length });
     await uploadBytes(up.upload, raw);
     await putFavorite(fav, up.fileId);
@@ -2310,13 +2343,14 @@ async function openFavoriteFile(f: Favorite, part?: "thumb" | "picture"): Promis
   const span = f.t && part ? (part === "thumb" ? { from: 0, to: f.t - 1 } : { from: f.t }) : undefined;
   let raw: Uint8Array;
   const keptId = `${f.gen}:${f.id}|${span ? part : "all"}`;
+  const keep = f.kind === "file" ? undefined : s.keep; // a file's bytes are not kept on the device
   try {
-    const kept = (await s.keep?.blob("", keptId)) ?? null;
+    const kept = (await keep?.blob("", keptId)) ?? null;
     if (kept) raw = kept;
     else {
       const { download } = await api().get<{ download: { url: string; expiresAt: number } }>(`/favorites/${encodeURIComponent(`fav:${f.gen}:${f.id}`)}/file`);
       raw = await downloadBytes(download.url, span);
-      s.keep?.keepBlob("", keptId, raw, part === "thumb" || f.kind === "voice");
+      keep?.keepBlob("", keptId, raw, part === "thumb" || f.kind === "voice");
     }
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 410)) return null;
@@ -2327,6 +2361,11 @@ async function openFavoriteFile(f: Favorite, part?: "thumb" | "picture"): Promis
   } catch {
     return null;
   }
+}
+
+/** The bytes of a file saved as a favourite, to be saved by the person; null when they are gone for good. */
+export function favoriteFileBytes(f: Favorite): Promise<Uint8Array | null> {
+  return openFavoriteFile(f);
 }
 
 /** Plays the recording saved with a favourite. Throws ApiError for the caller to show; false when it cannot be opened (gone). */

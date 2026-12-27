@@ -30,8 +30,9 @@ export function planDeleteBatches(msgs: readonly Msg[]): DeleteBatch[] {
   const batches: DeleteBatch[] = [];
   let cur: DeleteBatch = { seqs: [], fileIds: [] };
   for (const m of [...msgs].sort((a, b) => a.seq - b.seq)) {
-    // Recordings and pictures both are files on the server and are removed with `fileIds`.
-    const voice = m.payload?.k === "voice" && m.payload.voice.id ? m.payload.voice.id : m.payload?.k === "image" && m.payload.image.id ? m.payload.image.id : null;
+    // Recordings, pictures and sent files all are objects on the server and are removed with `fileIds`.
+    const p = m.payload;
+    const voice = (p?.k === "voice" ? p.voice.id : p?.k === "image" ? p.image.id : p?.k === "file" ? p.file.id : "") || null;
     if (cur.seqs.length >= DELETE_MAX || (voice !== null && cur.fileIds.length >= DELETE_MAX_VOICE)) {
       batches.push(cur);
       cur = { seqs: [], fileIds: [] };
