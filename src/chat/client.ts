@@ -112,6 +112,10 @@ const s = {
   /** Bumped when a conversation's cache is replaced or dropped; a slower request that started before it is thrown away. */
   loadGen: new Map<string, number>(),
   sentRead: new Map<string, number>(),
+  /** Per conversation: the read mark sent over the socket that the server has not yet confirmed (`readAck`), and the timer that sends it again. */
+  readWait: new Map<string, { upTo: number; timer: ReturnType<typeof setTimeout> }>(),
+  /** Per conversation: when the other side's read position was last asked for (ms). */
+  peerAsked: new Map<string, number>(),
   /** When a read position was last sent for each conversation (ms): an unread count the server computed before that is stale. */
   readAt: new Map<string, number>(),
   autoBusy: new Set<string>(),
@@ -590,6 +594,8 @@ export function lock(notice: string | null = null): void {
   s.goneConvs.clear();
   s.loadGen.clear();
   s.sentRead.clear();
+  clearReadWaits();
+  s.peerAsked.clear();
   s.readAt.clear();
   s.autoBusy.clear();
   s.retried.clear();
@@ -1047,6 +1053,7 @@ function forgetContact(userId: string): void {
   s.keep?.dropChat(convId);
   dropCached(convId);
   s.sentRead.delete(convId);
+  clearReadWait(convId);
   s.tombs.delete(convId);
   s.goneConvs.add(convId);
   const messages = { ...useChat.getState().messages };
@@ -1350,12 +1357,16 @@ async function resync(reconnected: boolean): Promise<void> {
   if (reconnected) {
     // A read mark sent over the old connection may never have arrived: the open chat sends its position again.
     s.sentRead.clear();
+    clearReadWaits();
     s.keep?.doubtAll();
     for (const conv of Object.keys(useChat.getState().messages)) if (conv !== active) dropCached(conv);
   }
   if (active) {
     await loadHistory(active).catch(() => {});
     markRead(active);
+    // Whatever was asked before the connection dropped says nothing about now.
+    s.peerAsked.delete(active);
+    void checkPeerRead(active);
   }
   if (reconnected) {
     await loadUnread().catch(() => {});
@@ -1381,6 +1392,7 @@ export async function openConversation(conv: string | null): Promise<void> {
   if (left && left !== conv) trimConversation(left);
   if (conv) await loadHistory(conv).catch(() => {});
   markRead(conv);
+  void checkPeerRead(conv);
 }
 
 /** The `updated` push: an official message changed (a card was used or revoked). The cached copy is replaced; one that is not cached loads fresh when the chat opens. */
@@ -1469,6 +1481,29 @@ export function resumeView(): void {
   if (!st.activeConv || !isShowing(st.activeConv)) return;
   patch({ unread: { ...st.unread, [st.activeConv]: 0 }, mentions: { ...st.mentions, [st.activeConv]: false } });
   markRead(st.activeConv);
+  void checkPeerRead(st.activeConv);
+}
+
+/** One look at a chat fires several events (visibility, focus, the cover lifting): the position is asked for once. */
+export const PEER_READ_GAP_MS = 3000;
+
+/**
+ * A `read` push is sent once and can be lost, and a chat shown from the local data brings no position with it. So when the chat is looked at
+ * and my newest message still shows as unread, the server is asked: nothing newer than that message is wanted, only `peerRead`.
+ */
+async function checkPeerRead(conv: string | null): Promise<void> {
+  const client = s.api;
+  const token = client?.token;
+  const st = useChat.getState();
+  if (!conv || !token || !isShowing(conv) || conv === st.official) return;
+  const newest = (st.messages[conv] ?? []).reduce((n, m) => (m.mine && m.status === "sent" && !m.deleted ? Math.max(n, m.seq) : n), 0);
+  if (newest <= (st.reads[conv] ?? 0) || Date.now() - (s.peerAsked.get(conv) ?? 0) < PEER_READ_GAP_MS) return;
+  s.peerAsked.set(conv, Date.now());
+  const r = await client.get<{ peerRead?: number }>(`/messages?conv=${encodeURIComponent(conv)}&afterSeq=${newest}&limit=1`).catch(() => null);
+  const peer = r?.peerRead;
+  if (s.api?.token !== token || typeof peer !== "number") return;
+  const reads = useChat.getState().reads;
+  if (peer > (reads[conv] ?? 0)) patch({ reads: { ...reads, [conv]: peer } });
 }
 
 /**
@@ -1484,9 +1519,40 @@ export function markRead(conv: string | null): void {
   if (upTo <= (s.sentRead.get(conv) ?? 0)) return;
   s.sentRead.set(conv, upTo);
   s.readAt.set(conv, Date.now());
-  // The official conversation always goes over HTTPS, where a refusal is seen and the mark is tried again next time; a socket frame gives no answer.
-  if (conv !== st.official && s.ws?.send({ t: "read", conv, upTo })) return;
-  void s.api.post("/conversations/read", { conv, upTo }).catch(() => {
+  // The official conversation always goes over HTTPS, where a refusal is seen and the mark is tried again next time.
+  if (conv !== st.official && sendReadFrame(conv, upTo, READ_RETRIES)) return;
+  postRead(conv, upTo);
+}
+
+/** How long a read mark sent over the socket waits for the server's `readAck`, and how many more times it is sent without one. */
+export const READ_ACK_MS = 1000;
+export const READ_RETRIES = 3;
+
+function clearReadWait(conv: string): void {
+  clearTimeout(s.readWait.get(conv)?.timer);
+  s.readWait.delete(conv);
+}
+
+function clearReadWaits(): void {
+  for (const conv of [...s.readWait.keys()]) clearReadWait(conv);
+}
+
+/** False when the socket is not open. A newer mark for the same chat takes the place of the one still waiting. */
+function sendReadFrame(conv: string, upTo: number, retries: number): boolean {
+  if (!s.ws?.send({ t: "read", conv, upTo })) return false;
+  clearReadWait(conv);
+  const timer = setTimeout(() => {
+    s.readWait.delete(conv);
+    if (retries > 0) {
+      if (!sendReadFrame(conv, upTo, retries - 1)) postRead(conv, upTo);
+    } else if (s.sentRead.get(conv) === upTo) s.sentRead.delete(conv); // given up: the next look at the chat sends it again
+  }, READ_ACK_MS);
+  s.readWait.set(conv, { upTo, timer });
+  return true;
+}
+
+function postRead(conv: string, upTo: number): void {
+  void s.api?.post("/conversations/read", { conv, upTo }).catch(() => {
     if (s.sentRead.get(conv) === upTo) s.sentRead.delete(conv);
   });
 }
@@ -1929,6 +1995,10 @@ export async function onFrame(f: Frame): Promise<void> {
   } else if (f.t === "read") {
     const conv = String(f.conv);
     patch({ reads: { ...useChat.getState().reads, [conv]: Math.max(useChat.getState().reads[conv] ?? 0, Number(f.upTo) || 0) } });
+  } else if (f.t === "readAck") {
+    const conv = String(f.conv);
+    const wait = s.readWait.get(conv);
+    if (wait && Number(f.upTo) >= wait.upTo) clearReadWait(conv);
   } else if (f.t === "ack") {
     const conv = String(f.conv);
     const list = useChat.getState().messages[conv] ?? [];
