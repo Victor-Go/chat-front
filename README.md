@@ -61,7 +61,7 @@ The private key stays offline. Commit `public/chat/endpoints.json` and push; eve
 | `chat/index.html` | the page and its CSP |
 | `src/chat/` | the app: screens, client, network, crypto, voice, calls |
 | `src/lib/crypto/` | shared primitives: AEAD, encodings, X-Wing KEM, secret handling, password strength |
-| `public/chat/` | manifest, icon, signed address list |
+| `public/chat/` | manifest, icon, signed address list, `sw.js` (notifications only: no request passes through it, it keeps nothing) |
 | `scripts/chat-endpoints.mjs` | signs and verifies the address list |
 
 ## License

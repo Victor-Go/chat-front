@@ -19,6 +19,7 @@ import { GROUP_MAX, nameText, patch, reset, useChat, type CallOutcome, type Chat
 import { unlockedNow } from "./adminLock";
 import { setLang, useLangStore } from "./lang";
 import { mentionsHandle } from "./mentions";
+import { showNotification } from "./notify";
 import { parseCard, parseRemoved } from "./official";
 import { playChime, startRinging, startRingback, stopRinging, stopRingback } from "./sound";
 import { stripControls } from "./text";
@@ -2070,11 +2071,7 @@ function notifyCall(userId: string): void {
   if (!notificationsSupported() || Notification.permission !== "granted" || !(document.hidden || !document.hasFocus())) return;
   const who = useChat.getState().contacts.find((c) => c.userId === userId);
   const handle = who ? nameText(who.handle, who.aliased) : "";
-  try {
-    new Notification(s.callTitle(handle), { silent: false, tag: "call" });
-  } catch {
-    /* some platforms only allow notifications from a service worker */
-  }
+  void showNotification(s.callTitle(handle), "call");
 }
 
 /** Does the server forward audio for pairs with no direct path? (It says so with the ICE servers.) */
@@ -2153,12 +2150,8 @@ function notifyIncoming(conv: string): void {
   const st = useChat.getState();
   const contact = st.contacts.find((c) => c.convId === conv);
   const name = contact ? nameText(contact.handle, contact.aliased) : (st.groups.find((g) => g.id === conv)?.name ?? "");
-  try {
-    // Only who wrote, never the text.
-    new Notification(s.notifyTitle(name), { silent: false, tag: conv });
-  } catch {
-    /* some platforms only allow notifications from a service worker */
-  }
+  // Only who wrote, never the text.
+  void showNotification(s.notifyTitle(name), conv);
 }
 
 // ---------- groups ----------
