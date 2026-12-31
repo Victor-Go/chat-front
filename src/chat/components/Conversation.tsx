@@ -19,6 +19,7 @@ import { CallBubble } from "./CallBubble";
 import { ContactInfo } from "./ContactInfo";
 import { GroupInfo } from "./GroupInfo";
 import { isOwnSite, splitLinks } from "../links";
+import { bigEmojiCount } from "../bigEmoji";
 import { quoteInto, splitBlocks, splitBold } from "../richText";
 import { DELETE_MAX, canDelete, deletionOff, moderatesGroup } from "../selection";
 import { Avatar, Marquee, Modal, TitleBadge } from "./ui";
@@ -834,7 +835,7 @@ export function Conversation() {
                     </div>
                   )}
                   {m.payload?.k === "text" ? (
-                    <div className="ch-text">
+                    <div className={"ch-text" + (bigEmojiCount(m.payload.text) ? ` ch-emoji-${bigEmojiCount(m.payload.text)}` : "")}>
                       <MessageText text={m.payload.text} handles={memberHandles} me={me.handle} onLink={openLink} />
                     </div>
                   ) : m.payload?.k === "voice" ? (
