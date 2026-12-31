@@ -691,6 +691,25 @@ textarea:disabled {
   border-left-color: var(--ch-mine-accent);
 }
 
+/* A message of one to three emoji only (bigEmoji.ts): large, the fewer the larger. */
+.ch-text.ch-emoji-1,
+.ch-text.ch-emoji-2,
+.ch-text.ch-emoji-3 {
+  line-height: 1.2;
+}
+
+.ch-text.ch-emoji-1 {
+  font-size: 3.5rem;
+}
+
+.ch-text.ch-emoji-2 {
+  font-size: 2.75rem;
+}
+
+.ch-text.ch-emoji-3 {
+  font-size: 2.25rem;
+}
+
 .ch-text strong {
   font-weight: 700;
 }
